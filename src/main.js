@@ -624,7 +624,10 @@ function loadPortalController() {
       ({ initRegistrationPortal }) => {
         portalControllerImpl = initRegistrationPortal({
           onClose: () => {
-            if (window.location.hash.startsWith("#/portal")) {
+            if (
+              window.location.hash.startsWith("#/portal") ||
+              window.location.hash === "#/register"
+            ) {
               history.replaceState(null, "", "#home");
             }
             ScrollTrigger.refresh();
@@ -715,7 +718,8 @@ function openPortalView(tab = "register", options = {}) {
   journeyController?.collapseAll();
   adminController.close();
   competitionDetailController.close();
-  const targetHash = tab === "login" ? "#/portal/login" : "#/portal";
+  const targetHash =
+    tab === "login" ? "#/portal/login" : tab === "entry" ? "#/register" : "#/portal";
   if (window.location.hash !== targetHash) {
     history.pushState(null, "", targetHash);
   }
@@ -725,7 +729,7 @@ function openPortalView(tab = "register", options = {}) {
 document.querySelectorAll('.nav-cta, .hero-actions a[href="#register"]').forEach((btn) => {
   btn.addEventListener("click", (e) => {
     e.preventDefault();
-    openPortalView("register");
+    openPortalView("entry");
   });
 });
 
@@ -763,6 +767,10 @@ window.addEventListener("hashchange", () => {
     competitionDetailController.close();
     portalController.close();
     adminController.open();
+  } else if (window.location.hash === "#/register") {
+    competitionDetailController.close();
+    adminController.close();
+    portalController.open("entry");
   } else if (window.location.hash === "#/portal/login") {
     competitionDetailController.close();
     adminController.close();
@@ -785,6 +793,8 @@ window.addEventListener("hashchange", () => {
 const initialMatchedComp = parseCompetitionHash(window.location.hash);
 if (window.location.hash === "#/admin") {
   adminController.open();
+} else if (window.location.hash === "#/register") {
+  portalController.open("entry");
 } else if (window.location.hash === "#/portal/login") {
   portalController.open("login");
 } else if (window.location.hash === "#/portal") {

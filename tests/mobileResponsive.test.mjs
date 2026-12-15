@@ -66,6 +66,8 @@ test("portal.css optimizes mobile form inputs (16px no-zoom), touch buttons, stu
   assert.ok(portalCss.includes("min-height: 46px;"));
   assert.ok(portalCss.includes(".dash-student-assets"));
   assert.ok(portalCss.includes(".admin-detail-overlay"));
+  assert.ok(portalCss.includes(".portal-entry-card"));
+  assert.ok(portalCss.includes(".portal-entry-actions"));
 });
 
 test("Contact/Registration CTA (#register-cta) displays Register Now and opens the registration portal", () => {

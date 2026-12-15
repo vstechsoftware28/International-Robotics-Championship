@@ -616,6 +616,52 @@ export function initRegistrationPortal({ onClose }) {
           </div>
         </div>
 
+        <div class="portal-entry-view" id="portal-view-entry">
+          <div class="portal-entry-card">
+            <div class="portal-entry-copy">
+              <span class="portal-entry-kicker">REGISTRATION · IRC 2026</span>
+              <h2>Enter the <span class="accent-text">Championship</span></h2>
+              <p>
+                Register your robotics team, add up to four students, upload the required
+                documents, and receive your official team registration details.
+              </p>
+              <div class="portal-entry-actions">
+                <button type="button" class="portal-entry-primary" data-portal-action="register">
+                  Start Team Registration
+                  <span aria-hidden="true">→</span>
+                </button>
+                <button type="button" class="portal-entry-secondary" data-portal-action="login">
+                  Participant Login
+                </button>
+              </div>
+            </div>
+
+            <div class="portal-entry-steps" aria-label="Registration steps">
+              <article>
+                <span>01</span>
+                <div>
+                  <strong>Team Details</strong>
+                  <p>Add your team, school, and leader information.</p>
+                </div>
+              </article>
+              <article>
+                <span>02</span>
+                <div>
+                  <strong>Student Profiles</strong>
+                  <p>Register one to four participating students.</p>
+                </div>
+              </article>
+              <article>
+                <span>03</span>
+                <div>
+                  <strong>Documents & Submit</strong>
+                  <p>Upload documents and complete secure registration.</p>
+                </div>
+              </article>
+            </div>
+          </div>
+        </div>
+
         <!-- VIEW 1: NEW REGISTRATION (Default) -->
         <div class="portal-view" id="portal-view-register">
           <div class="registration-workspace">
@@ -1060,6 +1106,7 @@ export function initRegistrationPortal({ onClose }) {
   const portalPage = root.querySelector("#registration-portal");
   const modeButtons = root.querySelectorAll("[data-portal-tab]");
   const viewRegister = root.querySelector("#portal-view-register");
+  const viewEntry = root.querySelector("#portal-view-entry");
   const viewLogin = root.querySelector("#portal-view-login");
   const portalHeading = root.querySelector("#portal-heading");
   const portalSubheading = root.querySelector("#portal-subheading");
@@ -2287,7 +2334,7 @@ export function initRegistrationPortal({ onClose }) {
   // Switch between New Registration & Participant Login
   function switchTab(tab) {
     cancelPendingRedirect();
-    activeTab = tab === "login" ? "login" : "register";
+    activeTab = tab === "login" ? "login" : tab === "entry" ? "entry" : "register";
 
     modeButtons.forEach((btn) => {
       const isSelected = btn.dataset.portalTab === activeTab;
@@ -2295,6 +2342,7 @@ export function initRegistrationPortal({ onClose }) {
       btn.setAttribute("aria-selected", String(isSelected));
     });
 
+    if (viewEntry) viewEntry.hidden = activeTab !== "entry";
     if (viewRegister) viewRegister.hidden = activeTab !== "register";
     if (viewLogin) viewLogin.hidden = activeTab !== "login";
 
@@ -2308,7 +2356,11 @@ export function initRegistrationPortal({ onClose }) {
     }
 
     if (portalHeading && portalSubheading) {
-      if (activeTab === "register") {
+      if (activeTab === "entry") {
+        portalHeading.innerHTML = 'Registration <span class="accent-text">Entry</span>';
+        portalSubheading.textContent =
+          "Begin your team registration or sign in to access your participant dashboard.";
+      } else if (activeTab === "register") {
         portalHeading.innerHTML = 'Team Registration <span class="accent-text">Portal</span>';
         portalSubheading.textContent =
           "Enroll your robotics team for the International Robotics Championship or switch to Participant Login anytime.";
@@ -2320,7 +2372,8 @@ export function initRegistrationPortal({ onClose }) {
     }
 
     if (!prefersReducedMotion()) {
-      const targetPanel = activeTab === "register" ? viewRegister : viewLogin;
+      const targetPanel =
+        activeTab === "entry" ? viewEntry : activeTab === "register" ? viewRegister : viewLogin;
       if (targetPanel) {
         gsap.fromTo(
           targetPanel,
@@ -2337,6 +2390,10 @@ export function initRegistrationPortal({ onClose }) {
 
   root.querySelectorAll("[data-switch-to]").forEach((btn) => {
     btn.addEventListener("click", () => switchTab(btn.dataset.switchTo));
+  });
+
+  root.querySelectorAll("[data-portal-action]").forEach((btn) => {
+    btn.addEventListener("click", () => switchTab(btn.dataset.portalAction));
   });
 
   // Show / Hide password toggles across Registration, Login, and Recovery forms
