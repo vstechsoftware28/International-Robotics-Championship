@@ -2164,3 +2164,269 @@ body.portal-active .portal-modal {
     padding: 12px;
   }
 }
+
+/* Modern responsive organizer dashboard */
+.admin-workspace {
+  min-width: 0;
+}
+
+.dashboard-banner.admin-banner-actions,
+.admin-banner-actions {
+  min-width: 0;
+}
+
+.admin-sidebar {
+  overflow: hidden;
+}
+
+.admin-nav-item {
+  position: relative;
+  min-height: 42px;
+  display: flex;
+  align-items: center;
+}
+
+.admin-nav-item.is-active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--cyan);
+  box-shadow: 0 0 12px rgba(0, 240, 255, 0.72);
+}
+
+.admin-stat-card {
+  min-height: 112px;
+  border-color: rgba(148, 197, 255, 0.18);
+  background:
+    linear-gradient(145deg, rgba(11, 27, 62, 0.88), rgba(5, 12, 31, 0.96));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.025),
+    0 14px 38px rgba(0, 0, 0, 0.14);
+}
+
+.admin-table-card,
+.admin-chart-card,
+.admin-toolbar-card,
+.admin-security-card,
+.admin-revocation-guide {
+  border-color: rgba(148, 197, 255, 0.18);
+  background: rgba(6, 15, 38, 0.82);
+  box-shadow: 0 16px 42px rgba(0, 0, 0, 0.12);
+}
+
+.dash-payment-table-wrap {
+  margin: -18px -20px;
+  padding: 18px 20px;
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
+}
+
+.dash-payment-table-wrap table {
+  min-width: 820px;
+}
+
+.admin-teams-table tbody tr {
+  transition:
+    background 0.18s ease,
+    transform 0.18s ease;
+}
+
+.admin-teams-table tbody tr:hover {
+  background: rgba(0, 240, 255, 0.045);
+}
+
+@media (max-width: 1180px) {
+  .admin-sidebar.is-open {
+    width: 100%;
+  }
+
+  .admin-nav-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .admin-nav-item {
+    width: 100%;
+  }
+}
+
+@media (max-width: 760px) {
+  .admin-shell-container {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+
+  .admin-portal-page .portal-intro {
+    margin-bottom: 22px;
+  }
+
+  .admin-portal-page .portal-intro h1 {
+    font-size: clamp(30px, 10vw, 42px);
+  }
+
+  .admin-portal-page .portal-intro p {
+    font-size: 14px;
+  }
+
+  .admin-portal-page .portal-topbar-inner {
+    padding: 10px 14px;
+  }
+
+  .admin-portal-page .portal-brand .brand-name {
+    display: none;
+  }
+
+  .admin-scope-pill {
+    max-width: 210px;
+    text-align: center;
+  }
+
+  .admin-banner-actions {
+    width: 100%;
+  }
+
+  .admin-banner-actions button {
+    flex: 1 1 140px;
+    justify-content: center;
+  }
+
+  .admin-loading-banner,
+  .admin-error-banner {
+    align-items: flex-start;
+  }
+
+  .admin-layout-shell {
+    gap: 12px;
+  }
+
+  .admin-sidebar {
+    position: relative;
+    z-index: 20;
+  }
+
+  .admin-nav-list {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .admin-nav-item {
+    min-height: 46px;
+    font-size: 12px;
+  }
+
+  .admin-stats-grid {
+    gap: 10px;
+  }
+
+  .admin-stat-card {
+    min-height: 96px;
+  }
+
+  .admin-stat-value {
+    font-size: 27px;
+  }
+
+  .admin-toolbar-card,
+  .admin-table-card,
+  .admin-chart-card,
+  .admin-manual-form,
+  .admin-detail-modal {
+    border-radius: 16px;
+  }
+
+  .admin-filters-extended,
+  .admin-filters-grid,
+  .admin-date-range-inputs {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-date-range-inputs {
+    width: 100%;
+  }
+
+  .admin-date-range-inputs .portal-field {
+    width: 100%;
+  }
+
+  .admin-toolbar-footer,
+  .admin-pagination-controls {
+    align-items: stretch;
+  }
+
+  .admin-pagination-controls {
+    width: 100%;
+  }
+
+  .admin-pagination-controls button,
+  .admin-page-size-select,
+  .admin-page-indicator {
+    flex: 1 1 auto;
+  }
+
+  .admin-page-indicator {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .dash-payment-table-wrap {
+    margin: -18px -14px;
+    padding: 14px;
+  }
+
+  .admin-detail-overlay {
+    align-items: flex-end;
+  }
+
+  .admin-detail-modal {
+    max-height: 92svh;
+  }
+}
+
+@media (max-width: 480px) {
+  .admin-scope-pill {
+    display: none;
+  }
+
+  .admin-portal-page .portal-exit-btn {
+    padding: 8px 10px;
+  }
+
+  .dashboard-banner {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .admin-nav-list {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-nav-item {
+    min-height: 44px;
+  }
+
+  .admin-overview-charts,
+  .admin-charts-grid {
+    gap: 12px;
+  }
+
+  .admin-pagination-controls {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .admin-page-indicator {
+    grid-column: 1 / -1;
+  }
+
+  .admin-confirm-actions {
+    flex-direction: column-reverse;
+  }
+
+  .admin-confirm-actions button {
+    width: 100%;
+  }
+}

@@ -5,6 +5,8 @@ const HANDLERS = {
   "admin-registrations": require("../netlify/functions/admin-registrations.js"),
   "admin-retry-email": require("../netlify/functions/admin-retry-email.js"),
   "cleanup-stale-drafts": require("../netlify/functions/cleanup-stale-drafts.js"),
+  "payment-failed": require("../netlify/functions/payment-failed.js"),
+  "admin-refund-payment": require("../netlify/functions/admin-refund-payment.js"),
   "drain-email-queue": require("../netlify/functions/drain-email-queue.js"),
   "finalize-registration": require("../netlify/functions/finalize-registration.js"),
   "password-reset-complete": require("../netlify/functions/password-reset-complete.js"),

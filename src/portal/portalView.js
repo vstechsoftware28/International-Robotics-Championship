@@ -393,7 +393,11 @@ function renderDashboardMarkup(dashboard) {
                 <button type="button" class="button-primary payment-pay-btn" id="pay-registration-btn">
                   Pay ₹5,118 &amp; Unlock Entry Pass
                 </button>
-                <p class="payment-fee-note">₹5,000 registration fee + ₹118 gateway fee (2% + 18% GST).</p>
+                <p class="payment-fee-note">
+                  ₹5,000 registration fee + ₹118 gateway charge (2% ₹100 + ₹18 GST).
+                  <strong>₹5,118 total payable</strong>
+                  ${portalBackend.razorpayTestMode ? '<span class="status-badge unconfirmed">Razorpay Test Mode</span>' : ""}
+                </p>
               `
               : ""
           }
@@ -435,6 +439,10 @@ function renderDashboardMarkup(dashboard) {
             <div>
               <dt>Payment Amount</dt>
               <dd>${escapeHtml(dashboard.paymentStatus?.amount || "Pending Fee Rule")}</dd>
+            </div>
+            <div>
+              <dt>Fee Breakdown</dt>
+              <dd>₹5,000 registration + ₹118 gateway charge</dd>
             </div>
             <div>
               <dt>Transaction / Reference ID</dt>
@@ -1637,12 +1645,18 @@ export function initRegistrationPortal({ onClose }) {
             }
           }
         });
-        checkout.on("payment.failed", (response) => {
-          showFeedback(
-            passFeedback,
-            "warning",
-            response?.error?.description || "Payment failed. Please try again."
-          );
+        checkout.on("payment.failed", async (response) => {
+          const reason = response?.error?.description || "Payment failed";
+          try {
+            await portalBackend.markRazorpayPaymentFailed({
+              orderId: order.orderId,
+              paymentId: response?.error?.metadata?.payment_id,
+              reason
+            });
+          } catch {
+            // Razorpay failure remains visible to the participant; webhook reconciliation can retry.
+          }
+          showFeedback(passFeedback, "warning", `${reason}. Please try again.`);
           payRegistrationBtn.disabled = false;
           payRegistrationBtn.textContent = "Pay ₹5,118 & Unlock Entry Pass";
         });

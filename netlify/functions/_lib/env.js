@@ -122,6 +122,7 @@ function readFirebaseWebApiKey(env = process.env) {
 function readRazorpayConfig(env = process.env) {
   const keyId = readEnvString(env, "RAZORPAY_KEY_ID");
   const keySecret = readEnvString(env, "RAZORPAY_KEY_SECRET");
+  const testMode = /^rzp_test_/i.test(keyId);
   const baseAmountPaise = 500000;
   const gatewayFeePaise = Math.round(baseAmountPaise * 0.02);
   const gstPaise = Math.round(gatewayFeePaise * 0.18);
@@ -130,6 +131,7 @@ function readRazorpayConfig(env = process.env) {
     configured: Boolean(keyId && keySecret),
     keyId,
     keySecret,
+    testMode,
     baseAmountPaise,
     gatewayFeePaise,
     gstPaise,

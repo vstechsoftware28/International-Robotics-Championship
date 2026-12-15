@@ -960,6 +960,24 @@ export function createFirebasePortalBackend({
     });
   }
 
+  async function markRazorpayPaymentFailed(paymentDetails) {
+    const services = ensureFirebaseServices();
+    const currentUser = services.auth.currentUser;
+    if (!currentUser) {
+      throw new Error("Please log in before updating payment status.");
+    }
+    const idToken = await currentUser.getIdToken();
+    return await callPortalApi("payment-failed", {
+      method: "POST",
+      idToken,
+      body: {
+        orderId: paymentDetails?.orderId,
+        paymentId: paymentDetails?.paymentId,
+        reason: paymentDetails?.reason
+      }
+    });
+  }
+
   async function fetchParticipantDashboard(expectedRegistrationId = null) {
     const services = ensureFirebaseServices();
     const currentUser = services.auth.currentUser;
@@ -1207,6 +1225,21 @@ export function createFirebasePortalBackend({
       method: "POST",
       idToken,
       body: { registrationId }
+    });
+  }
+
+  async function refundAdminPayment({ teamUid, paymentId, amountPaise = 0, reason = "" }) {
+    const services = ensureFirebaseServices();
+    const idToken = await requireAdminToken(services);
+    return await callPortalApi("admin-refund-payment", {
+      method: "POST",
+      idToken,
+      body: {
+        teamUid,
+        paymentId,
+        amountPaise,
+        reason
+      }
     });
   }
 
@@ -1464,7 +1497,9 @@ export function createFirebasePortalBackend({
     fetchParticipantDashboard,
     createRazorpayPaymentOrder,
     verifyRazorpayPayment,
+    markRazorpayPaymentFailed,
     razorpayKeyId: RAZORPAY_KEY_ID,
+    razorpayTestMode: /^rzp_test_/i.test(RAZORPAY_KEY_ID),
     loadPrivateStudentAssetUrl,
     subscribeParticipantAuth,
     signOutParticipant,
@@ -1473,6 +1508,7 @@ export function createFirebasePortalBackend({
     downloadAdminRegistrationsCsv,
     downloadAdminRegistrationsXlsx,
     retryAdminConfirmationEmail,
+    refundAdminPayment,
     submitAdminManualRegistration,
     changeAdminPassword,
     requestAdminEmailChange,

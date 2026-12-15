@@ -601,6 +601,7 @@ export function initAdminDashboard({ onClose } = {}) {
                 <button type="button" class="admin-nav-item is-active" data-admin-section="overview">Overview</button>
                 <button type="button" class="admin-nav-item" data-admin-section="registrations">All Registrations</button>
                 <button type="button" class="admin-nav-item" data-admin-section="analytics">Analytics &amp; Charts</button>
+                <button type="button" class="admin-nav-item" data-admin-section="payments">Payment Management</button>
                 <button type="button" class="admin-nav-item" data-admin-section="emails">Email Management</button>
                 <button type="button" class="admin-nav-item" data-admin-section="activity">Account Activity</button>
                 <button type="button" class="admin-nav-item" data-admin-section="manual-register">+ Add New Registration</button>
@@ -791,7 +792,47 @@ export function initAdminDashboard({ onClose } = {}) {
                 </div>
               </section>
 
-              <!-- SECTION 4: EMAIL MANAGEMENT -->
+              <!-- SECTION 4: PAYMENT MANAGEMENT -->
+              <section class="admin-panel-section" data-admin-panel="payments" hidden>
+                <div class="portal-card admin-toolbar-card">
+                  <div class="admin-analytics-filter-bar">
+                    <div>
+                      <span class="portal-step-code">RAZORPAY TRANSACTIONS</span>
+                      <h3>Payment Verification &amp; Entry Pass Status</h3>
+                    </div>
+                    <div class="portal-field">
+                      <label for="admin-payment-status-filter">Filter Payment Status</label>
+                      <select id="admin-payment-status-filter">
+                        <option value="all">All Payments</option>
+                        <option value="Paid">Paid</option>
+                        <option value="Pending">Pending</option>
+                        <option value="Failed">Failed</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+                <div class="portal-card admin-table-card">
+                  <div class="dash-payment-table-wrap">
+                    <table class="dash-payment-table admin-teams-table">
+                      <thead>
+                        <tr>
+                          <th>Reg ID</th>
+                          <th>Team Name</th>
+                          <th>Payment Status</th>
+                          <th>Amount</th>
+                          <th>Payment Reference</th>
+                          <th>Razorpay Order ID</th>
+                          <th>Payment Date</th>
+                          <th>Action</th>
+                        </tr>
+                      </thead>
+                      <tbody id="admin-payments-tbody"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </section>
+
+              <!-- SECTION 5: EMAIL MANAGEMENT -->
               <section class="admin-panel-section" data-admin-panel="emails" hidden>
                 <div class="portal-card admin-toolbar-card">
                   <div class="admin-analytics-filter-bar">
@@ -1089,6 +1130,7 @@ node --env-file=.env scripts/admin/set-admin-claim.mjs --uid &lt;OLD_UID&gt; --r
   const overviewGradeBars = root.querySelector("#admin-overview-grade-bars");
   const overviewSchoolBars = root.querySelector("#admin-overview-school-bars");
   const teamsTbody = root.querySelector("#admin-teams-tbody");
+  const paymentsTbody = root.querySelector("#admin-payments-tbody");
   const emailsTbody = root.querySelector("#admin-emails-tbody");
   const activityTbody = root.querySelector("#admin-activity-tbody");
   const filterMeta = root.querySelector("#admin-filter-meta");
@@ -1103,6 +1145,7 @@ node --env-file=.env scripts/admin/set-admin-claim.mjs --uid &lt;OLD_UID&gt; --r
   const dateToInput = root.querySelector("#admin-date-to");
   const sortSelect = root.querySelector("#admin-sort-select");
   const pageSizeSelect = root.querySelector("#admin-page-size");
+  const paymentStatusFilter = root.querySelector("#admin-payment-status-filter");
   const emailStatusFilter = root.querySelector("#admin-email-status-filter");
 
   const analyticsDateFrom = root.querySelector("#analytics-date-from");
@@ -1392,6 +1435,48 @@ node --env-file=.env scripts/admin/set-admin-claim.mjs --uid &lt;OLD_UID&gt; --r
     if (schoolsEl) schoolsEl.innerHTML = renderHorizontalBars(schoolBars, "No school registrations in range.");
   }
 
+  function renderPaymentManagementRows(teams = []) {
+    if (!paymentsTbody) return;
+    const mode = String(paymentStatusFilter?.value || "all").toLowerCase();
+    const rows = teams.filter((team) => {
+      if (mode === "all") return true;
+      return String(team.paymentStatus || "Pending").toLowerCase() === mode;
+    });
+
+    if (!rows.length) {
+      paymentsTbody.innerHTML = `<tr><td colspan="8" class="admin-empty-row">No payment records match the selected status.</td></tr>`;
+      return;
+    }
+
+    paymentsTbody.innerHTML = rows
+      .map((team) => {
+        const status = String(team.paymentStatus || "Pending").toLowerCase();
+        const badge = status === "paid" ? "is-paid" : status === "failed" ? "is-failed" : "unconfirmed";
+        const amount = team.paymentAmount == null
+          ? "—"
+          : `${team.paymentCurrency || "INR"} ${Number(team.paymentAmount).toFixed(2)}`;
+        return `
+          <tr>
+            <td class="mono accent-cyan">${escapeHtml(team.registrationId)}</td>
+            <td><strong>${escapeHtml(team.teamName)}</strong></td>
+            <td><span class="status-badge ${badge}">${escapeHtml(team.paymentStatus || "Pending")}</span></td>
+            <td class="mono">${escapeHtml(amount)}</td>
+            <td class="mono">${escapeHtml(team.transactionReferenceId || "Not Available")}</td>
+            <td class="mono">${escapeHtml(team.paymentOrderId || "Not Available")}</td>
+            <td class="mono">${escapeHtml(team.paymentDate ? formatDateTime(team.paymentDate) : "Not Available")}</td>
+            <td>
+              ${
+                status === "paid" && team.transactionReferenceId
+                  ? `<button type="button" class="portal-ghost-btn admin-view-btn" data-refund-team-uid="${escapeHtml(team.uid)}" data-refund-payment-id="${escapeHtml(team.transactionReferenceId)}">Refund</button>`
+                  : `<span class="admin-muted-text">—</span>`
+              }
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
+  }
+
   function renderEmailManagementRows(teams = []) {
     if (!emailsTbody) return;
     const mode = emailStatusFilter?.value || "all";
@@ -1520,6 +1605,7 @@ node --env-file=.env scripts/admin/set-admin-claim.mjs --uid &lt;OLD_UID&gt; --r
     }
 
     renderAnalyticsPanels(allTeams);
+    renderPaymentManagementRows(allTeams);
     renderEmailManagementRows(allTeams);
     renderAccountActivityRows(allTeams);
   }
@@ -1603,6 +1689,7 @@ node --env-file=.env scripts/admin/set-admin-claim.mjs --uid &lt;OLD_UID&gt; --r
     if (detailOverlay) detailOverlay.hidden = true;
     if (detailBody) detailBody.innerHTML = "";
     if (teamsTbody) teamsTbody.innerHTML = "";
+    if (paymentsTbody) paymentsTbody.innerHTML = "";
     if (emailsTbody) emailsTbody.innerHTML = "";
     if (activityTbody) activityTbody.innerHTML = "";
     if (statsGrid) statsGrid.innerHTML = "";
@@ -1833,6 +1920,10 @@ node --env-file=.env scripts/admin/set-admin-claim.mjs --uid &lt;OLD_UID&gt; --r
     renderAnalyticsPanels(activeDataset?.teams || []);
   });
 
+  paymentStatusFilter?.addEventListener("change", () => {
+    renderPaymentManagementRows(activeDataset?.teams || []);
+  });
+
   emailStatusFilter?.addEventListener("change", () => {
     renderEmailManagementRows(activeDataset?.teams || []);
   });
@@ -1841,6 +1932,39 @@ node --env-file=.env scripts/admin/set-admin-claim.mjs --uid &lt;OLD_UID&gt; --r
     const rowOrBtn = e.target.closest("[data-open-team-uid]");
     if (!rowOrBtn) return;
     openTeamDetailModal(rowOrBtn.dataset.openTeamUid);
+  });
+
+  paymentsTbody?.addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-refund-payment-id]");
+    if (!btn) return;
+    const teamUid = btn.dataset.refundTeamUid;
+    const paymentId = btn.dataset.refundPaymentId;
+    const confirmed = await openConfirmDialog({
+      title: "Refund Razorpay Payment",
+      message: `Issue a full ₹5,118 refund for payment ${paymentId}? The Entry Pass will be locked after confirmation.`,
+      confirmLabel: "Refund Payment"
+    });
+    if (!confirmed) return;
+
+    btn.disabled = true;
+    clearFeedback(actionFeedback);
+    try {
+      const res = await backend.refundAdminPayment({
+        teamUid,
+        paymentId,
+        amountPaise: 511800,
+        reason: "Organizer requested full refund"
+      });
+      if (res.ok) {
+        await refreshAdminDataset(res.message || `Refund ${res.refundId} processed.`);
+      } else {
+        showFeedback(actionFeedback, "warning", res.message || "Unable to process refund.");
+      }
+    } catch (err) {
+      showFeedback(actionFeedback, "warning", err.message || "Refund failed.");
+    } finally {
+      btn.disabled = false;
+    }
   });
 
   emailsTbody?.addEventListener("click", async (e) => {
