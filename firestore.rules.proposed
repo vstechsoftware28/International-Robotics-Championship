@@ -1,0 +1,108 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.admin == true;
+    }
+
+    function matchesAuthEmail(emailLower) {
+      return isSignedIn()
+        && request.auth.token.email != null
+        && request.auth.token.email.lower() == emailLower;
+    }
+
+    // Team private records are keyed by the owning team's Firebase UID.
+    // All writes (create/update/delete) happen strictly via Netlify Functions + Firebase Admin SDK.
+    // Teams can read ONLY their own record; admin reads require `admin == true` custom claim.
+    match /teams/{uid} {
+      allow get: if isAdmin() || (
+        isOwner(uid)
+        && resource.data.ownerUid == request.auth.uid
+        && (
+          (resource.data.teamLoginEmailLower is string && matchesAuthEmail(resource.data.teamLoginEmailLower))
+          || (resource.data.leaderEmailLower is string && matchesAuthEmail(resource.data.leaderEmailLower))
+        )
+        && (
+          !(request.auth.token.teamRegId is string) ||
+          resource.data.registrationId == request.auth.token.teamRegId
+        )
+      );
+
+      allow list: if isAdmin();
+      allow write: if false;
+
+      // Payment records subcollection: read-only for owning team or admin;
+      // written strictly by trusted backend payment webhook / Admin SDK.
+      match /payments/{paymentId} {
+        allow get, list: if isAdmin() || (
+          isOwner(uid)
+          && get(/databases/$(database)/documents/teams/$(uid)).data.ownerUid == request.auth.uid
+        );
+        allow write: if false;
+      }
+    }
+
+    // All internal coordination, counters, rate-limit, OTP, outbox, and config collections
+    // are read/written exclusively by Firebase Admin SDK inside Netlify Functions.
+    match /counters/{counterId} {
+      allow read, write: if false;
+    }
+
+    match /registrationIds/{regId} {
+      allow read, write: if false;
+    }
+
+    match /passVerifications/{token} {
+      allow read, write: if false;
+    }
+
+    match /draftRegistrations/{uid} {
+      allow read, write: if false;
+    }
+
+    match /draftAttempts/{attemptKey} {
+      allow read, write: if false;
+    }
+
+    match /otpChallenges/{uid} {
+      allow read, write: if false;
+    }
+
+    match /passwordResetOtps/{emailHash} {
+      allow read, write: if false;
+    }
+
+    match /loginAttempts/{regId} {
+      allow read, write: if false;
+    }
+
+    match /emailOutbox/{jobId} {
+      allow read, write: if false;
+    }
+
+    match /dailyEmailLedger/{dateKey} {
+      allow read, write: if false;
+    }
+
+    match /monthlyEmailLedger/{monthKey} {
+      allow read, write: if false;
+    }
+
+    match /systemConfig/{configId} {
+      allow read, write: if false;
+    }
+
+    // Default deny everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

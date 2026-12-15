@@ -1,0 +1,630 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import test from "node:test";
+
+const require = createRequire(import.meta.url);
+const {
+  readFirebaseAdminConfig,
+  readCloudinaryConfig,
+  readBrevoConfig,
+  readFirebaseWebApiKey
+} = require("../netlify/functions/_lib/env.js");
+const cloudinary = require("../netlify/functions/_lib/cloudinary.js");
+const { sendEmailViaBrevo } = require("../netlify/functions/_lib/mailer.js");
+const {
+  createNetlifyPortalHandlers,
+  PortalError
+} = require("../netlify/functions/_lib/portalHandlers.js");
+const {
+  jsonResponse,
+  parseJsonBody,
+  verifyBearerToken,
+  handleError
+} = require("../netlify/functions/_lib/http.js");
+
+function createMockFirestore() {
+  const collections = new Map();
+  function ensureCollection(name) {
+    if (!collections.has(name)) collections.set(name, new Map());
+    return collections.get(name);
+  }
+  function makeSnap(id, data) {
+    return {
+      id,
+      exists: data !== undefined,
+      data: () => (data !== undefined ? structuredClone(data) : undefined)
+    };
+  }
+  function docRef(colName, docId) {
+    return {
+      async get() {
+        return makeSnap(docId, ensureCollection(colName).get(docId));
+      },
+      async set(data) {
+        ensureCollection(colName).set(docId, structuredClone(data));
+      },
+      async update(patch) {
+        const col = ensureCollection(colName);
+        if (!col.has(docId)) throw new Error(`Missing ${colName}/${docId}`);
+        col.set(docId, { ...col.get(docId), ...structuredClone(patch) });
+      },
+      async delete() {
+        ensureCollection(colName).delete(docId);
+      }
+    };
+  }
+  return {
+    collection(colName) {
+      return {
+        doc(docId) {
+          return docRef(colName, docId);
+        },
+        where(field, op, value) {
+          let lim = Infinity;
+          return {
+            limit(n) {
+              lim = n;
+              return this;
+            },
+            async get() {
+              const matched = [];
+              for (const [id, data] of ensureCollection(colName).entries()) {
+                const match =
+                  (op === "==" && data?.[field] === value) ||
+                  (op === "<" && Number(data?.[field]) < Number(value));
+                if (match) {
+                  matched.push(makeSnap(id, data));
+                  if (matched.length >= lim) break;
+                }
+              }
+              return { empty: matched.length === 0, docs: matched };
+            }
+          };
+        }
+      };
+    },
+    async runTransaction(fn) {
+      const ops = [];
+      const tx = {
+        get: (r) => r.get(),
+        set: (r, d) => ops.push({ t: "set", r, d }),
+        update: (r, p) => ops.push({ t: "update", r, p }),
+        delete: (r) => ops.push({ t: "delete", r })
+      };
+      const out = await fn(tx);
+      for (const op of ops) {
+        if (op.t === "set") await op.r.set(op.d);
+        if (op.t === "update") await op.r.update(op.p);
+        if (op.t === "delete") await op.r.delete();
+      }
+      return out;
+    },
+    _dump(name) {
+      return ensureCollection(name);
+    }
+  };
+}
+
+function createMockAuth() {
+  const byUid = new Map();
+  const uidByEmail = new Map();
+  let seq = 1;
+  return {
+    async getUserByEmail(email) {
+      const uid = uidByEmail.get(email.toLowerCase());
+      if (!uid) {
+        const err = new Error("User not found");
+        err.code = "auth/user-not-found";
+        throw err;
+      }
+      return structuredClone(byUid.get(uid));
+    },
+    async createUser({ email, password, displayName, emailVerified }) {
+      const uid = `nf-uid-${seq++}`;
+      const rec = {
+        uid,
+        email,
+        password: password || null,
+        displayName,
+        emailVerified: Boolean(emailVerified),
+        customClaims: {}
+      };
+      byUid.set(uid, rec);
+      uidByEmail.set(email.toLowerCase(), uid);
+      return structuredClone(rec);
+    },
+    async updateUser(uid, patch) {
+      const cur = byUid.get(uid);
+      if (!cur) throw new Error("User not found");
+      byUid.set(uid, { ...cur, ...patch });
+    },
+    async deleteUser(uid) {
+      const cur = byUid.get(uid);
+      if (cur) uidByEmail.delete(cur.email.toLowerCase());
+      byUid.delete(uid);
+    },
+    async setCustomUserClaims(uid, claims) {
+      const cur = byUid.get(uid);
+      if (cur) byUid.set(uid, { ...cur, customClaims: { ...claims } });
+    },
+    async createCustomToken(uid, claims = {}) {
+      return JSON.stringify({ uid, claims });
+    },
+    async verifyIdToken(token) {
+      if (!token.startsWith("valid:")) throw new Error("Invalid token");
+      return { uid: token.slice("valid:".length) };
+    },
+    _hasUid(uid) {
+      return byUid.has(uid);
+    },
+    _getUid(uid) {
+      return byUid.get(uid);
+    }
+  };
+}
+
+function makeStudent(name, email, phone, grade = "Grade A (1–3 Standard)") {
+  return {
+    fullName: name,
+    grade,
+    contactNumber: phone,
+    parentName: `Parent of ${name}`,
+    emailId: email,
+    passportPhoto: { fileName: "pass.jpg", fileType: "image/jpeg", fileSize: 38000 },
+    schoolIdPhoto: { fileName: "school.pdf", fileType: "application/pdf", fileSize: 92000 }
+  };
+}
+
+test("Env & Project Isolation Guard: blocks inventorymanage-19139 and old project, accepts international-robotics-c-39d9c only", () => {
+  assert.throws(
+    () =>
+      readFirebaseAdminConfig({
+        FIREBASE_PROJECT_ID: "inventorymanage-19139",
+        FIREBASE_CLIENT_EMAIL: "x@y.iam.gserviceaccount.com",
+        FIREBASE_PRIVATE_KEY: "-----BEGIN PRIVATE KEY-----\\nabc\\n-----END PRIVATE KEY-----"
+      }),
+    /Security block/
+  );
+  assert.throws(
+    () =>
+      readFirebaseAdminConfig({
+        FIREBASE_PROJECT_ID: "international-robotics-comp",
+        FIREBASE_CLIENT_EMAIL: "x@y.iam.gserviceaccount.com",
+        FIREBASE_PRIVATE_KEY: "-----BEGIN PRIVATE KEY-----\\nabc\\n-----END PRIVATE KEY-----"
+      }),
+    /Security block/
+  );
+
+  const ok = readFirebaseAdminConfig({
+    FIREBASE_SERVICE_ACCOUNT_JSON: JSON.stringify({
+      project_id: "international-robotics-c-39d9c",
+      client_email: "svc@international-robotics-c-39d9c.iam.gserviceaccount.com",
+      private_key: "-----BEGIN PRIVATE KEY-----\\nabc\\n-----END PRIVATE KEY-----"
+    })
+  });
+  assert.equal(ok.configured, true);
+  assert.equal(ok.projectId, "international-robotics-c-39d9c");
+  assert.ok(ok.privateKey.includes("\n"));
+
+  assert.equal(
+    readCloudinaryConfig({ CLOUDINARY_CLOUD_NAME: "c", CLOUDINARY_API_KEY: "k", CLOUDINARY_API_SECRET: "s" }).configured,
+    true
+  );
+  assert.equal(
+    readBrevoConfig({ BREVO_API_KEY: "xkeysib_123", BREVO_SENDER_EMAIL: "irc@vstech.test" }).configured,
+    true
+  );
+  assert.equal(
+    readFirebaseWebApiKey({ VITE_FIREBASE_API_KEY: "web-key-123" }),
+    "web-key-123"
+  );
+});
+
+test("Brevo & Cloudinary Free Quota Guards: stop safely on HTTP 429 without billing or faking success", async () => {
+  const unconfigured = await sendEmailViaBrevo({ configured: false }, { to: "a@b.test" });
+  assert.equal(unconfigured.sent, false);
+  assert.equal(unconfigured.reason, "BREVO_UNCONFIGURED");
+
+  const quotaHit = await sendEmailViaBrevo(
+    { configured: true, apiKey: "xkeysib_test", senderEmail: "irc@vstech.test", senderName: "IRC" },
+    { to: "a@b.test", subject: "Test", text: "Hi", html: "<p>Hi</p>" },
+    async () => ({
+      status: 429,
+      ok: false,
+      async json() {
+        return { code: "too_many_requests", message: "Daily email limit reached" };
+      }
+    })
+  );
+  assert.equal(quotaHit.sent, false);
+  assert.equal(quotaHit.quotaExceeded, true);
+  assert.match(quotaHit.message, /300 emails\/day/);
+
+  await assert.rejects(
+    () =>
+      cloudinary.verifyUploadedAsset(
+        { cloudName: "demo", apiKey: "k", apiSecret: "s" },
+        { fullPublicId: "irc-2026/teams/u1/student-1/passport/p1", resourceType: "image" },
+        async () => ({
+          status: 420,
+          ok: false,
+          async text() {
+            return "Monthly credit limit exceeded";
+          }
+        })
+      ),
+    (err) => err.code === "CLOUDINARY_QUOTA_EXCEEDED"
+  );
+});
+
+test("Netlify Backend Full Flow: Grade IDs, Cloudinary authenticated uploads & rollback, Resend Confirmation & Forgot Password OTP, Asset Isolation", async () => {
+  const db = createMockFirestore();
+  const auth = createMockAuth();
+  const sentEmails = [];
+  const cloudinaryAssets = new Map();
+  let simulateResend429 = false;
+  let clockMs = 1_770_000_000_000;
+
+  const mockCloudinary = {
+    createSignedUploadGrant: cloudinary.createSignedUploadGrant,
+    async verifyUploadedAsset(_cfg, { fullPublicId, resourceType }) {
+      const found = cloudinaryAssets.get(fullPublicId);
+      if (!found) return { exists: false, status: 404 };
+      return {
+        exists: true,
+        publicId: fullPublicId,
+        resourceType,
+        deliveryType: found.deliveryType,
+        format: found.format,
+        bytes: found.bytes,
+        version: 12345
+      };
+    },
+    async fetchAuthenticatedAssetBytes(_cfg, { fullPublicId }) {
+      const found = cloudinaryAssets.get(fullPublicId);
+      if (!found) throw new Error("Missing");
+      return { contentType: found.contentType, buffer: Buffer.from(found.bytesData) };
+    },
+    async deleteAssetsByPrefix(_cfg, prefix) {
+      for (const k of Array.from(cloudinaryAssets.keys())) {
+        if (k.startsWith(prefix)) cloudinaryAssets.delete(k);
+      }
+    }
+  };
+
+  const handlers = createNetlifyPortalHandlers({
+    db,
+    auth,
+    FieldValue: { serverTimestamp: () => new Date(clockMs).toISOString() },
+    cloudinary: mockCloudinary,
+    cloudinaryConfig: {
+      configured: true,
+      cloudName: "irc-cloud",
+      apiKey: "ckey",
+      apiSecret: "csecret"
+    },
+    brevoConfig: {
+      configured: true,
+      apiKey: "xkeysib_test_key",
+      senderEmail: "noreply@vstech.test",
+      senderName: "IRC 2026"
+    },
+    verifyFirebasePassword: async (email, pw) => {
+      const u = await auth.getUserByEmail(email).catch(() => null);
+      if (!u || u.password !== pw) return { ok: false };
+      return { ok: true, uid: u.uid };
+    },
+    sendEmail: async (_cfg, msg) => {
+      if (simulateResend429) {
+        return {
+          sent: false,
+          quotaExceeded: true,
+          message: "Brevo Free daily limit reached (300 emails/day)."
+        };
+      }
+      sentEmails.push(msg);
+      return { sent: true, id: `email_${sentEmails.length}` };
+    },
+    now: () => clockMs
+  });
+
+  // 1. Rollback test: prepare Team R -> fail finalize (missing upload) -> rollback cleans Auth & partial Cloudinary upload
+  const prepRollback = await handlers.prepareTeamRegistration({
+    schoolName: "Rollback School",
+    schoolBoardSelection: "CBSE",
+    schoolBoard: "CBSE",
+    teamLoginEmail: "rollback@school.test",
+    password: "RollbackPassword#1",
+    confirmPassword: "RollbackPassword#1",
+    teamName: "Rollback Team",
+    students: [
+      makeStudent("Ravi Kumar", "ravi@school.test", "+91 9800000001", "Grade A (1–3 Standard)"),
+      makeStudent("Rohan Kumar", "rohan@school.test", "+91 9800000002", "Grade A (1–3 Standard)")
+    ]
+  });
+  assert.ok(prepRollback.attemptId);
+  assert.equal("registrationId" in prepRollback, false, "ID allocated only on finalization");
+  const partialGrant = prepRollback.uploadGrants[0];
+  cloudinaryAssets.set(partialGrant.fullPublicId, {
+    deliveryType: "authenticated",
+    format: "jpg",
+    bytes: 38000,
+    contentType: "image/jpeg",
+    bytesData: "partial-jpg-bytes"
+  });
+
+  await assert.rejects(
+    () =>
+      handlers.finalizeTeamRegistration(
+        {
+          attemptId: prepRollback.attemptId,
+          uploadedFiles: [
+            {
+              slot: 1,
+              passport: { publicId: partialGrant.fullPublicId, resourceType: "image" },
+              schoolId: { publicId: prepRollback.uploadGrants[1].fullPublicId, resourceType: "raw" }
+            }
+          ]
+        },
+        { uid: prepRollback.uid }
+      ),
+    (err) => err instanceof PortalError && err.code === "failed-precondition"
+  );
+
+  await handlers.rollbackRegistration({ attemptId: prepRollback.attemptId }, { uid: prepRollback.uid });
+  assert.equal(auth._hasUid(prepRollback.uid), false, "Temporary Auth user must be deleted on rollback");
+  assert.equal(cloudinaryAssets.has(partialGrant.fullPublicId), false, "Partial Cloudinary asset cleaned up");
+
+  // 2. Register Team A (Grade B -> B10071) with Cloudinary authenticated passport (image) & school ID (raw PDF)
+  const prepA = await handlers.prepareTeamRegistration({
+    schoolName: "Delhi Robotics Academy",
+    schoolBoardSelection: "CBSE",
+    schoolBoard: "CBSE",
+    teamLoginEmail: "team.b@delhi.test",
+    password: "TeamBPassword#1",
+    confirmPassword: "TeamBPassword#1",
+    teamName: "Bravo Bots",
+    students: [
+      makeStudent("Diya Verma", "diya@delhi.test", "+91 9811110001", "Grade B (4–6 Standard)"),
+      makeStudent("Aryan Verma", "aryan@delhi.test", "+91 9811110002", "Grade B (4–6 Standard)")
+    ]
+  });
+  assert.ok(prepA.attemptId);
+  assert.equal(prepA.uploadGrants.length, 4);
+  assert.equal(prepA.uploadGrants[0].type, "authenticated");
+  assert.equal(prepA.uploadGrants[0].resourceType, "image");
+  assert.equal(prepA.uploadGrants[1].type, "authenticated");
+  assert.equal(prepA.uploadGrants[1].resourceType, "raw");
+
+  const grantAPass = prepA.uploadGrants[0];
+  const grantAId = prepA.uploadGrants[1];
+  const grantAPass2 = prepA.uploadGrants[2];
+  const grantAId2 = prepA.uploadGrants[3];
+  cloudinaryAssets.set(grantAPass.fullPublicId, {
+    deliveryType: "authenticated",
+    format: "jpg",
+    bytes: 38000,
+    contentType: "image/jpeg",
+    bytesData: "TEAM_A_PASSPORT_BYTES"
+  });
+  cloudinaryAssets.set(grantAId.fullPublicId, {
+    deliveryType: "authenticated",
+    format: "pdf",
+    bytes: 92000,
+    contentType: "application/pdf",
+    bytesData: "%PDF-1.4-TEAM_A_SCHOOL_ID"
+  });
+  cloudinaryAssets.set(grantAPass2.fullPublicId, {
+    deliveryType: "authenticated",
+    format: "jpg",
+    bytes: 38000,
+    contentType: "image/jpeg",
+    bytesData: "TEAM_A_PASSPORT_BYTES_2"
+  });
+  cloudinaryAssets.set(grantAId2.fullPublicId, {
+    deliveryType: "authenticated",
+    format: "pdf",
+    bytes: 92000,
+    contentType: "application/pdf",
+    bytesData: "%PDF-1.4-TEAM_A_SCHOOL_ID_2"
+  });
+
+  const finA = await handlers.finalizeTeamRegistration(
+    {
+      attemptId: prepA.attemptId,
+      uploadedFiles: [
+        {
+          slot: 1,
+          passport: { publicId: grantAPass.fullPublicId, resourceType: "image" },
+          schoolId: { publicId: grantAId.fullPublicId, resourceType: "raw" }
+        },
+        {
+          slot: 2,
+          passport: { publicId: grantAPass2.fullPublicId, resourceType: "image" },
+          schoolId: { publicId: grantAId2.fullPublicId, resourceType: "raw" }
+        }
+      ]
+    },
+    { uid: prepA.uid }
+  );
+  assert.equal(finA.ok, true);
+  assert.equal(finA.registrationId, "B10071");
+  assert.equal(finA.paymentStatus, "Pending");
+  assert.equal(finA.emailSent, true);
+
+  // Verify Confirmation Email goes strictly to Team Leader & omits password
+  const mailA = sentEmails.at(-1);
+  assert.equal(mailA.to, "diya@delhi.test");
+  assert.ok(mailA.subject.includes("Vishawayantar - IRC"));
+  assert.ok(mailA.html.includes("Vishawayantar - IRC"));
+  assert.ok(mailA.text.includes("B10071"));
+  assert.ok(mailA.text.includes("Bravo Bots"));
+  assert.equal(mailA.text.includes("TeamBPassword#1"), false);
+
+  // 3. Register Team C (Grade C -> C10071) & test Resend quota exhaustion queues confirmation without losing registration
+  simulateResend429 = true;
+  const prepC = await handlers.prepareTeamRegistration({
+    schoolName: "Manila Science",
+    schoolBoardSelection: "OTHER",
+    schoolBoard: "DepEd",
+    teamLoginEmail: "team.c@manila.test",
+    password: "TeamCPassword#2",
+    confirmPassword: "TeamCPassword#2",
+    teamName: "Charlie Rovers",
+    students: [
+      makeStudent("Mateo Cruz", "mateo@manila.test", "+63 9170001122", "Grade C (7–10 Standard)"),
+      makeStudent("Sofia Cruz", "sofia@manila.test", "+63 9170001123", "Grade C (7–10 Standard)")
+    ]
+  });
+  const grantCPass = prepC.uploadGrants[0];
+  const grantCId = prepC.uploadGrants[1];
+  const grantCPass2 = prepC.uploadGrants[2];
+  const grantCId2 = prepC.uploadGrants[3];
+  cloudinaryAssets.set(grantCPass.fullPublicId, {
+    deliveryType: "authenticated",
+    format: "jpg",
+    bytes: 38000,
+    contentType: "image/jpeg",
+    bytesData: "TEAM_C_PASSPORT_BYTES"
+  });
+  cloudinaryAssets.set(grantCId.fullPublicId, {
+    deliveryType: "authenticated",
+    format: "pdf",
+    bytes: 92000,
+    contentType: "application/pdf",
+    bytesData: "%PDF-TEAM_C_ID"
+  });
+  cloudinaryAssets.set(grantCPass2.fullPublicId, {
+    deliveryType: "authenticated",
+    format: "jpg",
+    bytes: 38000,
+    contentType: "image/jpeg",
+    bytesData: "TEAM_C_PASSPORT_BYTES_2"
+  });
+  cloudinaryAssets.set(grantCId2.fullPublicId, {
+    deliveryType: "authenticated",
+    format: "pdf",
+    bytes: 92000,
+    contentType: "application/pdf",
+    bytesData: "%PDF-TEAM_C_ID_2"
+  });
+  const finC = await handlers.finalizeTeamRegistration(
+    {
+      attemptId: prepC.attemptId,
+      uploadedFiles: [
+        {
+          slot: 1,
+          passport: { publicId: grantCPass.fullPublicId, resourceType: "image" },
+          schoolId: { publicId: grantCId.fullPublicId, resourceType: "raw" }
+        },
+        {
+          slot: 2,
+          passport: { publicId: grantCPass2.fullPublicId, resourceType: "image" },
+          schoolId: { publicId: grantCId2.fullPublicId, resourceType: "raw" }
+        }
+      ]
+    },
+    { uid: prepC.uid }
+  );
+  assert.equal(finC.ok, true);
+  assert.equal(finC.registrationId, "C10071");
+  assert.equal(finC.emailSent, false);
+  assert.equal(finC.emailQueued, true);
+  assert.equal(finC.emailQuotaExceeded, true);
+  simulateResend429 = false;
+
+  // 4. Private asset endpoint isolation: Team A reads its own photo/PDF, blocked from Team C's photo
+  const ownAsset = await handlers.getStudentAsset(
+    { publicId: grantAPass.fullPublicId },
+    { uid: prepA.uid }
+  );
+  assert.equal(ownAsset.buffer.toString(), "TEAM_A_PASSPORT_BYTES");
+
+  await assert.rejects(
+    () => handlers.getStudentAsset({ publicId: grantCPass.fullPublicId }, { uid: prepA.uid }),
+    (err) => err instanceof PortalError && err.code === "permission-denied"
+  );
+
+  // 5. Forgot Password OTP with Resend quota protection + single-use reset
+  await assert.rejects(
+    async () => {
+      simulateResend429 = true;
+      await handlers.requestPasswordResetOtp({ email: "team.b@delhi.test" });
+    },
+    (err) => err instanceof PortalError && err.code === "resource-exhausted"
+  );
+  simulateResend429 = false;
+  clockMs += 24 * 60 * 60 * 1000;
+
+  await handlers.requestPasswordResetOtp({ email: "team.b@delhi.test" });
+  const fpOtp = sentEmails.at(-1).text.match(/\b(\d{6})\b/)[1];
+  const verified = await handlers.verifyPasswordResetOtp({
+    email: "team.b@delhi.test",
+    otpCode: fpOtp
+  });
+  await handlers.completePasswordResetWithOtp({
+    email: "team.b@delhi.test",
+    resetToken: verified.resetToken,
+    newPassword: "TeamBNewPassword#9",
+    confirmNewPassword: "TeamBNewPassword#9"
+  });
+  assert.equal(auth._getUid(prepA.uid).password, "TeamBNewPassword#9");
+
+  // 6. Public Entry Pass Verification returns non-PII only
+  const tokenA = db._dump("teams").get(prepA.uid).verificationToken;
+  const passCheck = await handlers.verifyEntryPassPublic({ registrationId: "B10071", token: tokenA });
+  assert.equal(passCheck.valid, true);
+  assert.equal(passCheck.teamName, "Bravo Bots");
+  assert.equal("students" in passCheck, false);
+});
+
+test("Netlify HTTP utilities handle Bearer verification, JSON errors, and status codes cleanly", async () => {
+  await assert.rejects(
+    () => verifyBearerToken({ headers: {} }, { verifyIdToken: async () => ({}) }),
+    (err) => err.code === "unauthenticated"
+  );
+
+  assert.throws(() => parseJsonBody({ body: "{bad-json" }), PortalError);
+  const res403 = handleError(new PortalError("permission-denied", "Forbidden"));
+  assert.equal(res403.statusCode, 403);
+  const res200 = jsonResponse(200, { ok: true });
+  assert.equal(res200.statusCode, 200);
+});
+
+test("Phase 2 Frontend Migration: removes firebase/storage & firebase/functions, targets /api/*, fixes UI/metadata compatibility", async () => {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+
+  const firebaseSrc = fs.readFileSync(path.resolve("src/services/firebase.js"), "utf8");
+  assert.equal(firebaseSrc.includes("firebase/functions"), false);
+  assert.equal(firebaseSrc.includes("firebase/storage"), false);
+  assert.equal(firebaseSrc.includes("httpsCallable"), false);
+  assert.equal(firebaseSrc.includes("uploadBytes"), false);
+  assert.equal(firebaseSrc.includes("firebase-admin"), false);
+  assert.ok(firebaseSrc.includes("prepare-registration"));
+  assert.ok(firebaseSrc.includes("finalize-registration"));
+  assert.ok(firebaseSrc.includes("rollback-registration"));
+  assert.ok(firebaseSrc.includes("team-login"));
+  assert.ok(firebaseSrc.includes("team-dashboard"));
+  assert.ok(firebaseSrc.includes("password-reset-request-otp"));
+  assert.ok(firebaseSrc.includes("password-reset-verify-otp"));
+  assert.ok(firebaseSrc.includes("password-reset-complete"));
+  assert.ok(firebaseSrc.includes("student-asset"));
+
+  const portalViewSrc = fs.readFileSync(path.resolve("src/portal/portalView.js"), "utf8");
+  assert.equal(portalViewSrc.includes("verifyMethod"), false);
+  assert.equal(portalViewSrc.includes('id="team-login-email"'), false);
+  assert.ok(portalViewSrc.includes("Team Name (Username)"));
+  assert.ok(portalViewSrc.includes("Team Registration ID"));
+  assert.ok(portalViewSrc.includes("fileType || st.passportPhotoDocument?.contentType"));
+  assert.ok(portalViewSrc.includes("docMeta?.publicId || docMeta?.storagePath"));
+  assert.ok(portalViewSrc.includes('id="download-entry-pass-btn"'));
+  assert.ok(portalViewSrc.includes('id="download-registration-form-btn"'));
+
+  const regPdfSrc = fs.readFileSync(path.resolve("src/portal/registrationFormPdf.js"), "utf8");
+  assert.ok(regPdfSrc.includes("docMeta.publicId || docMeta.storagePath"));
+
+  const envLocal = fs.readFileSync(path.resolve(".env.local"), "utf8");
+  assert.ok(envLocal.includes("VITE_FIREBASE_PROJECT_ID=international-robotics-c-39d9c"));
+  assert.equal(/inventorymanage/i.test(envLocal), false);
+});
