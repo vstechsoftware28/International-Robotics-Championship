@@ -119,10 +119,30 @@ function readFirebaseWebApiKey(env = process.env) {
   );
 }
 
+function readRazorpayConfig(env = process.env) {
+  const keyId = readEnvString(env, "RAZORPAY_KEY_ID");
+  const keySecret = readEnvString(env, "RAZORPAY_KEY_SECRET");
+  const baseAmountPaise = 500000;
+  const gatewayFeePaise = Math.round(baseAmountPaise * 0.02);
+  const gstPaise = Math.round(gatewayFeePaise * 0.18);
+
+  return {
+    configured: Boolean(keyId && keySecret),
+    keyId,
+    keySecret,
+    baseAmountPaise,
+    gatewayFeePaise,
+    gstPaise,
+    chargeAmountPaise: baseAmountPaise + gatewayFeePaise + gstPaise,
+    currency: "INR"
+  };
+}
+
 module.exports = {
   ALLOWED_PROJECT_ID,
   readFirebaseAdminConfig,
   readCloudinaryConfig,
   readBrevoConfig,
-  readFirebaseWebApiKey
+  readFirebaseWebApiKey,
+  readRazorpayConfig
 };

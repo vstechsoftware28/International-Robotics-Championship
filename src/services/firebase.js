@@ -39,6 +39,7 @@ const firebaseConfig = {
 };
 
 const PORTAL_API_BASE = String(ENV.VITE_PORTAL_API_BASE || "/api").replace(/\/+$/, "");
+const RAZORPAY_KEY_ID = String(ENV.VITE_RAZORPAY_KEY_ID || "").trim();
 
 export function isFirebaseConfigured() {
   return Boolean(
@@ -927,6 +928,38 @@ export function createFirebasePortalBackend({
     }
   }
 
+  async function createRazorpayPaymentOrder() {
+    const services = ensureFirebaseServices();
+    const currentUser = services.auth.currentUser;
+    if (!currentUser) {
+      throw new Error("Please log in before making a payment.");
+    }
+    const idToken = await currentUser.getIdToken();
+    return await callPortalApi("payment-create-order", {
+      method: "POST",
+      idToken,
+      body: {}
+    });
+  }
+
+  async function verifyRazorpayPayment(paymentResponse) {
+    const services = ensureFirebaseServices();
+    const currentUser = services.auth.currentUser;
+    if (!currentUser) {
+      throw new Error("Please log in before verifying a payment.");
+    }
+    const idToken = await currentUser.getIdToken();
+    return await callPortalApi("payment-verify", {
+      method: "POST",
+      idToken,
+      body: {
+        orderId: paymentResponse?.razorpay_order_id,
+        paymentId: paymentResponse?.razorpay_payment_id,
+        signature: paymentResponse?.razorpay_signature
+      }
+    });
+  }
+
   async function fetchParticipantDashboard(expectedRegistrationId = null) {
     const services = ensureFirebaseServices();
     const currentUser = services.auth.currentUser;
@@ -1429,6 +1462,9 @@ export function createFirebasePortalBackend({
     completePasswordResetWithOtp,
     sendStandardFirebasePasswordReset,
     fetchParticipantDashboard,
+    createRazorpayPaymentOrder,
+    verifyRazorpayPayment,
+    razorpayKeyId: RAZORPAY_KEY_ID,
     loadPrivateStudentAssetUrl,
     subscribeParticipantAuth,
     signOutParticipant,

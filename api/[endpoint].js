@@ -10,6 +10,8 @@ const HANDLERS = {
   "password-reset-complete": require("../netlify/functions/password-reset-complete.js"),
   "password-reset-request-otp": require("../netlify/functions/password-reset-request-otp.js"),
   "password-reset-verify-otp": require("../netlify/functions/password-reset-verify-otp.js"),
+  "payment-create-order": require("../netlify/functions/payment-create-order.js"),
+  "payment-verify": require("../netlify/functions/payment-verify.js"),
   "portal-status": require("../netlify/functions/portal-status.js"),
   "prepare-registration": require("../netlify/functions/prepare-registration.js"),
   "rollback-registration": require("../netlify/functions/rollback-registration.js"),

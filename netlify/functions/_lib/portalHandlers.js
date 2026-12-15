@@ -318,6 +318,8 @@ function createNetlifyPortalHandlers({
   brevoConfig,
   resendConfig,
   verifyFirebasePassword,
+  razorpayConfig,
+  fetchImpl = globalThis.fetch,
   now = () => Date.now()
 }) {
   const emailConfig = brevoConfig || resendConfig;
@@ -1049,6 +1051,7 @@ function createNetlifyPortalHandlers({
         teamName: draft.teamName,
         schoolName: draft.schoolName,
         registrationStatus: "Submitted",
+        paymentStatus: "Pending",
         valid: true,
         updatedAt: FieldValue.serverTimestamp()
       });
@@ -1404,6 +1407,258 @@ function createNetlifyPortalHandlers({
       teamName: team.teamName
     };
   }
+
+  function assertRazorpayConfigured() {
+      if (!razorpayConfig?.configured) {
+        throw new PortalError(
+          "failed-precondition",
+          "Razorpay payment is not configured yet. Please contact support."
+        );
+      }
+    }
+
+    async function getPaymentEligibleTeam(contextAuth) {
+      if (!contextAuth?.uid) {
+        throw new PortalError("unauthenticated", "Authentication required for payment.");
+      }
+
+      const teamRef = db.collection("teams").doc(contextAuth.uid);
+      const teamSnap = await teamRef.get();
+      if (!teamSnap.exists) {
+        throw new PortalError("not-found", "Team registration record not found.");
+      }
+
+      const team = teamSnap.data() || {};
+      if (team.ownerUid && team.ownerUid !== contextAuth.uid) {
+        throw new PortalError("permission-denied", "Team ownership mismatch.");
+      }
+      if (String(team.paymentStatus || "").toLowerCase() === "paid") {
+        throw new PortalError("failed-precondition", "This team registration is already paid.");
+      }
+      if (!team.registrationId || !team.verificationToken) {
+        throw new PortalError("failed-precondition", "Registration is incomplete.");
+      }
+
+      return { teamRef, team };
+    }
+
+  async function createRazorpayPaymentOrder(data, contextAuth) {
+      assertRazorpayConfigured();
+      const { teamRef, team } = await getPaymentEligibleTeam(contextAuth);
+
+      if (team.paymentOrderId) {
+        const existingOrderSnap = await db.collection("paymentOrders").doc(team.paymentOrderId).get();
+        const existingOrder = existingOrderSnap.exists ? existingOrderSnap.data() : null;
+        if (
+          existingOrder?.status === "created" &&
+          Number(existingOrder.amountPaise) === razorpayConfig.chargeAmountPaise
+        ) {
+          return {
+            ok: true,
+            orderId: existingOrder.orderId,
+            amountPaise: existingOrder.amountPaise,
+            currency: existingOrder.currency,
+            keyId: razorpayConfig.keyId,
+            registrationId: team.registrationId
+          };
+        }
+      }
+
+      const receipt = `irc_${String(team.registrationId).replace(/[^A-Za-z0-9]/g, "").slice(0, 30)}`;
+      const response = await fetchImpl("https://api.razorpay.com/v1/orders", {
+        method: "POST",
+        headers: {
+          Authorization: `Basic ${Buffer.from(
+            `${razorpayConfig.keyId}:${razorpayConfig.keySecret}`
+          ).toString("base64")}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          amount: razorpayConfig.chargeAmountPaise,
+          currency: razorpayConfig.currency,
+          receipt,
+          notes: {
+            registrationId: team.registrationId,
+            teamName: team.teamName,
+            uid: contextAuth.uid,
+            baseAmountPaise: razorpayConfig.baseAmountPaise,
+            gatewayFeePaise: razorpayConfig.gatewayFeePaise,
+            gstPaise: razorpayConfig.gstPaise
+          }
+        })
+      });
+      const order = await response.json().catch(() => ({}));
+      if (
+        !response.ok ||
+        !order?.id ||
+        Number(order.amount) !== razorpayConfig.chargeAmountPaise ||
+        order.currency !== razorpayConfig.currency
+      ) {
+        throw new PortalError(
+          "unavailable",
+          "Unable to create a payment order. Please try again."
+        );
+      }
+
+      const createdAtIso = new Date(now()).toISOString();
+      const orderRef = db.collection("paymentOrders").doc(order.id);
+      await db.runTransaction(async (tx) => {
+        tx.set(orderRef, {
+          orderId: order.id,
+          uid: contextAuth.uid,
+          ownerUid: contextAuth.uid,
+          registrationId: team.registrationId,
+          amountPaise: razorpayConfig.chargeAmountPaise,
+          baseAmountPaise: razorpayConfig.baseAmountPaise,
+          gatewayFeePaise: razorpayConfig.gatewayFeePaise,
+          gstPaise: razorpayConfig.gstPaise,
+          currency: razorpayConfig.currency,
+          status: "created",
+          createdAtIso,
+          createdAt: FieldValue.serverTimestamp()
+        });
+        tx.update(teamRef, {
+          paymentOrderId: order.id,
+          paymentStatus: "Pending",
+          paymentAmount: razorpayConfig.chargeAmountPaise / 100,
+          paymentCurrency: razorpayConfig.currency,
+          updatedAt: FieldValue.serverTimestamp()
+        });
+      });
+
+      return {
+        ok: true,
+        orderId: order.id,
+        amountPaise: razorpayConfig.chargeAmountPaise,
+        currency: razorpayConfig.currency,
+        keyId: razorpayConfig.keyId,
+        registrationId: team.registrationId
+      };
+    }
+
+  async function verifyRazorpayPayment(data, contextAuth) {
+      assertRazorpayConfigured();
+      const orderId = cleanString(data?.orderId, 80);
+      const paymentId = cleanString(data?.paymentId, 80);
+      const signature = cleanString(data?.signature, 128);
+      if (!orderId || !paymentId || !signature) {
+        throw new PortalError("invalid-argument", "Payment verification details are incomplete.");
+      }
+
+      const { teamRef, team } = await getPaymentEligibleTeam(contextAuth);
+      if (team.paymentOrderId !== orderId) {
+        throw new PortalError("permission-denied", "Payment order does not belong to this team.");
+      }
+
+      const expectedSignature = crypto
+        .createHmac("sha256", razorpayConfig.keySecret)
+        .update(`${orderId}|${paymentId}`)
+        .digest("hex");
+      const provided = Buffer.from(signature, "utf8");
+      const expected = Buffer.from(expectedSignature, "utf8");
+      if (
+        provided.length !== expected.length ||
+        !crypto.timingSafeEqual(provided, expected)
+      ) {
+        throw new PortalError("permission-denied", "Payment signature verification failed.");
+      }
+
+      const orderRef = db.collection("paymentOrders").doc(orderId);
+      const orderSnap = await orderRef.get();
+      if (!orderSnap.exists) {
+        throw new PortalError("not-found", "Payment order not found.");
+      }
+      const order = orderSnap.data() || {};
+      if (order.uid !== contextAuth.uid || order.registrationId !== team.registrationId) {
+        throw new PortalError("permission-denied", "Payment order ownership mismatch.");
+      }
+
+      const paymentResponse = await fetchImpl(
+        `https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}`,
+        {
+          headers: {
+            Authorization: `Basic ${Buffer.from(
+              `${razorpayConfig.keyId}:${razorpayConfig.keySecret}`
+            ).toString("base64")}`
+          }
+        }
+      );
+      const payment = await paymentResponse.json().catch(() => ({}));
+      if (
+        !paymentResponse.ok ||
+        payment.order_id !== orderId ||
+        payment.status !== "captured" ||
+        Number(payment.amount) !== razorpayConfig.chargeAmountPaise ||
+        payment.currency !== razorpayConfig.currency
+      ) {
+        throw new PortalError(
+          "failed-precondition",
+          "Payment was not captured successfully. Entry pass remains locked."
+        );
+      }
+
+      const paidAtIso = new Date(now()).toISOString();
+      const paymentRef = db.collection(`teams/${contextAuth.uid}/payments`).doc(paymentId);
+      const passRef = db.collection("passVerifications").doc(team.verificationToken);
+      await db.runTransaction(async (tx) => {
+        tx.set(orderRef, {
+          ...order,
+          paymentId,
+          status: "paid",
+          paymentStatus: payment.status,
+          paidAtIso,
+          updatedAt: FieldValue.serverTimestamp()
+        });
+        tx.set(paymentRef, {
+          referenceId: paymentId,
+          transactionReferenceId: paymentId,
+          orderId,
+          status: "Paid",
+          amount: razorpayConfig.chargeAmountPaise / 100,
+          baseAmount: razorpayConfig.baseAmountPaise / 100,
+          gatewayFee: razorpayConfig.gatewayFeePaise / 100,
+          gst: razorpayConfig.gstPaise / 100,
+          currency: razorpayConfig.currency,
+          method: payment.method || "",
+          email: payment.email || "",
+          createdAtIso: paidAtIso,
+          createdAt: FieldValue.serverTimestamp(),
+          createdAtMs: now()
+        });
+        tx.update(teamRef, {
+          paymentStatus: "Paid",
+          paymentAmount: razorpayConfig.chargeAmountPaise / 100,
+          paymentCurrency: razorpayConfig.currency,
+          transactionReferenceId: paymentId,
+          paymentDate: paidAtIso,
+          paymentHistory: [
+            ...(Array.isArray(team.paymentHistory) ? team.paymentHistory : []),
+            {
+              referenceId: paymentId,
+              status: "Paid",
+              amount: `INR ${razorpayConfig.chargeAmountPaise / 100}`,
+              date: paidAtIso
+            }
+          ],
+          updatedAt: FieldValue.serverTimestamp()
+        });
+        tx.set(passRef, {
+          paymentStatus: "Paid",
+          paymentVerifiedAtIso: paidAtIso,
+          updatedAt: FieldValue.serverTimestamp()
+        }, { merge: true });
+      });
+
+      return {
+        ok: true,
+        paymentStatus: "Paid",
+        paymentId,
+        orderId,
+        passUnlocked: true,
+        amountPaise: razorpayConfig.chargeAmountPaise,
+        currency: razorpayConfig.currency
+      };
+    }
 
   /**
    * Returns strictly the authenticated team's own Firestore record and payment
@@ -2729,7 +2984,11 @@ function createNetlifyPortalHandlers({
     }
 
     const record = snap.data();
-    if (!record.valid || (regId && record.registrationId !== regId)) {
+    if (
+      !record.valid ||
+      String(record.paymentStatus || "").toLowerCase() !== "paid" ||
+      (regId && record.registrationId !== regId)
+    ) {
       return { valid: false, message: "Entry pass verification mismatch." };
     }
 
@@ -2750,6 +3009,8 @@ function createNetlifyPortalHandlers({
     prepareTeamRegistration,
     finalizeTeamRegistration,
     rollbackRegistration,
+    createRazorpayPaymentOrder,
+    verifyRazorpayPayment,
     cleanupStaleDrafts,
     drainEmailQueue,
     teamLogin,

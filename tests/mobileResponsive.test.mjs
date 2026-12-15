@@ -61,6 +61,7 @@ test("style.css enforces overflow-x: clip, mobile/tablet breakpoints (320px-1080
 
 test("portal.css optimizes mobile form inputs (16px no-zoom), touch buttons, student assets, and admin overlays", () => {
   const portalCss = fs.readFileSync(path.resolve("src/portal/portal.css"), "utf8");
+  const portalView = fs.readFileSync(path.resolve("src/portal/portalView.js"), "utf8");
 
   assert.ok(portalCss.includes("font-size: 16px;"));
   assert.ok(portalCss.includes("min-height: 46px;"));
@@ -68,6 +69,10 @@ test("portal.css optimizes mobile form inputs (16px no-zoom), touch buttons, stu
   assert.ok(portalCss.includes(".admin-detail-overlay"));
   assert.ok(portalCss.includes(".portal-entry-card"));
   assert.ok(portalCss.includes(".portal-entry-actions"));
+  assert.ok(portalCss.includes(".payment-pay-btn"));
+  assert.ok(portalCss.includes(".payment-fee-note"));
+  assert.ok(portalView.includes('currentTeam.paymentStatus?.state !== "Paid"'));
+  assert.ok(portalView.includes("Pay ₹5,118 &amp; Unlock Entry Pass"));
 });
 
 test("Contact/Registration CTA (#register-cta) displays Register Now and opens the registration portal", () => {

@@ -286,6 +286,35 @@ function renderStudentProfileCard(st) {
   `;
 }
 
+function loadRazorpayCheckout() {
+  if (window.Razorpay) return Promise.resolve();
+
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector("script[data-razorpay-checkout]");
+    if (existing) {
+      existing.addEventListener("load", resolve, { once: true });
+      existing.addEventListener(
+        "error",
+        () => reject(new Error("Unable to load Razorpay checkout.")),
+        { once: true }
+      );
+      return;
+    }
+
+    const script = document.createElement("script");
+    script.src = "https://checkout.razorpay.com/v1/checkout.js";
+    script.async = true;
+    script.dataset.razorpayCheckout = "true";
+    script.addEventListener("load", resolve, { once: true });
+    script.addEventListener(
+      "error",
+      () => reject(new Error("Unable to load Razorpay checkout.")),
+      { once: true }
+    );
+    document.head.appendChild(script);
+  });
+}
+
 function renderDashboardMarkup(dashboard) {
   const passId = dashboard.registrationId || "VSH-2026-PENDING";
   const isVerified = Boolean(dashboard.isVerifiedSession);
@@ -293,6 +322,7 @@ function renderDashboardMarkup(dashboard) {
   const statusBadgeClass = isVerified ? "is-verified" : "is-unverified";
   const qrPayload = buildPassVerificationPayload(dashboard);
   const paymentState = dashboard.paymentStatus?.state || "Pending";
+  const paymentPaid = paymentState === "Paid";
   const paymentBadgeClass =
     paymentState === "Paid"
       ? "is-paid"
@@ -357,6 +387,16 @@ function renderDashboardMarkup(dashboard) {
               <dd id="dash-team-email">${escapeHtml(dashboard.leaderEmail || dashboard.teamLoginEmail || "—")}</dd>
             </div>
           </dl>
+          ${
+            isVerified && !isDemo && !paymentPaid
+              ? `
+                <button type="button" class="button-primary payment-pay-btn" id="pay-registration-btn">
+                  Pay ₹5,118 &amp; Unlock Entry Pass
+                </button>
+                <p class="payment-fee-note">₹5,000 registration fee + ₹118 gateway fee (2% + 18% GST).</p>
+              `
+              : ""
+          }
         </article>
 
         <!-- Registration Details -->
@@ -446,7 +486,7 @@ function renderDashboardMarkup(dashboard) {
                 type="button"
                 class="button-primary pass-download-btn"
                 id="download-entry-pass-btn"
-                ${isVerified ? "" : "disabled"}
+                ${isVerified && (isDemo || paymentPaid) ? "" : "disabled"}
               >
                 <span>Download Entry Pass (PDF)</span>
                 <svg class="icon-arrow" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -467,7 +507,9 @@ function renderDashboardMarkup(dashboard) {
               <span class="pass-notice">
                 ${
                   isVerified
-                    ? "Download your A5 Entry Pass or complete A4 Team Registration Form PDF (authenticated team data only)."
+                    ? isDemo || paymentPaid
+                      ? "Download your A5 Entry Pass or complete A4 Team Registration Form PDF (authenticated team data only)."
+                      : "Complete the ₹5,118 payment to unlock your official Entry Pass."
                     : "Sign in as a registered team to download your official Entry Pass and Full Registration Form."
                 }
               </span>
@@ -1513,6 +1555,7 @@ export function initRegistrationPortal({ onClose }) {
     const backLoginBtn = dashboardMount.querySelector("#dashboard-back-login");
     const downloadPassBtn = dashboardMount.querySelector("#download-entry-pass-btn");
     const downloadFullFormBtn = dashboardMount.querySelector("#download-registration-form-btn");
+    const payRegistrationBtn = dashboardMount.querySelector("#pay-registration-btn");
     const passFeedback = dashboardMount.querySelector("#pass-download-feedback");
 
     logoutBtn?.addEventListener("click", async () => {
@@ -1526,6 +1569,95 @@ export function initRegistrationPortal({ onClose }) {
       clearDashboardView();
     });
 
+    payRegistrationBtn?.addEventListener("click", async () => {
+      const currentTeam = sessionManager.getActiveTeam();
+      if (!currentTeam || !currentTeam.isVerifiedSession) {
+        showFeedback(passFeedback, "warning", "Please log in before making a payment.");
+        return;
+      }
+      if (!portalBackend.razorpayKeyId) {
+        showFeedback(
+          passFeedback,
+          "warning",
+          "Razorpay checkout is not configured yet. Please contact support."
+        );
+        return;
+      }
+
+      payRegistrationBtn.disabled = true;
+      payRegistrationBtn.textContent = "Preparing secure payment...";
+      try {
+        const order = await portalBackend.createRazorpayPaymentOrder();
+        if (!order?.ok || !order.orderId) {
+          throw new Error(order?.message || "Unable to start payment.");
+        }
+
+        await loadRazorpayCheckout();
+        const checkout = new window.Razorpay({
+          key: portalBackend.razorpayKeyId,
+          amount: order.amountPaise,
+          currency: order.currency,
+          name: "VS Tech Horizon",
+          description: `IRC 2026 Registration - ${order.registrationId}`,
+          order_id: order.orderId,
+          prefill: {
+            name: currentTeam.teamName,
+            email: currentTeam.teamLoginEmail || currentTeam.leaderEmail || ""
+          },
+          theme: {
+            color: "#00f0ff"
+          },
+          handler: async (paymentResponse) => {
+            try {
+              const verified = await portalBackend.verifyRazorpayPayment(paymentResponse);
+              if (!verified?.ok || verified.paymentStatus !== "Paid") {
+                throw new Error(verified?.message || "Payment verification failed.");
+              }
+              const refreshed = await sessionManager.refreshCurrentTeam();
+              if (refreshed?.ok) {
+                renderActiveDashboard(refreshed.team);
+              }
+              showFeedback(
+                passFeedback,
+                "success",
+                "Payment verified. Your official Entry Pass is now unlocked."
+              );
+            } catch (error) {
+              showFeedback(
+                passFeedback,
+                "warning",
+                error?.message || "Payment verification failed. Please contact support."
+              );
+            }
+          },
+          modal: {
+            ondismiss: () => {
+              payRegistrationBtn.disabled = false;
+              payRegistrationBtn.textContent = "Pay ₹5,118 & Unlock Entry Pass";
+            }
+          }
+        });
+        checkout.on("payment.failed", (response) => {
+          showFeedback(
+            passFeedback,
+            "warning",
+            response?.error?.description || "Payment failed. Please try again."
+          );
+          payRegistrationBtn.disabled = false;
+          payRegistrationBtn.textContent = "Pay ₹5,118 & Unlock Entry Pass";
+        });
+        checkout.open();
+      } catch (error) {
+        showFeedback(
+          passFeedback,
+          "warning",
+          error?.message || "Unable to start payment. Please try again."
+        );
+        payRegistrationBtn.disabled = false;
+        payRegistrationBtn.textContent = "Pay ₹5,118 & Unlock Entry Pass";
+      }
+    });
+
     downloadPassBtn?.addEventListener("click", async () => {
       const currentTeam = sessionManager.getActiveTeam();
       if (!currentTeam || !currentTeam.isVerifiedSession) {
@@ -1533,6 +1665,14 @@ export function initRegistrationPortal({ onClose }) {
           passFeedback,
           "warning",
           "Authenticated team session required to download the PDF entry pass."
+        );
+        return;
+      }
+      if (!currentTeam.isDemoRecord && currentTeam.paymentStatus?.state !== "Paid") {
+        showFeedback(
+          passFeedback,
+          "warning",
+          "Complete your ₹5,118 payment to unlock the official Entry Pass."
         );
         return;
       }

@@ -1,7 +1,8 @@
 const {
   readCloudinaryConfig,
   readBrevoConfig,
-  readFirebaseWebApiKey
+  readFirebaseWebApiKey,
+  readRazorpayConfig
 } = require("./env");
 const { getFirebaseAdminServices } = require("./firebaseAdmin");
 const cloudinary = require("./cloudinary");
@@ -58,6 +59,7 @@ function getRuntimeContext(env = process.env) {
   const cloudinaryConfig = readCloudinaryConfig(env);
   const brevoConfig = readBrevoConfig(env);
   const firebaseWebApiKey = readFirebaseWebApiKey(env);
+  const razorpayConfig = readRazorpayConfig(env);
   const verifyFirebasePassword = createFirebasePasswordVerifier(firebaseWebApiKey);
 
   const handlers = createNetlifyPortalHandlers({
@@ -68,6 +70,8 @@ function getRuntimeContext(env = process.env) {
     cloudinaryConfig,
     sendEmail: sendEmailViaBrevo,
     brevoConfig,
+    razorpayConfig,
+    fetchImpl: globalThis.fetch,
     verifyFirebasePassword
   });
 

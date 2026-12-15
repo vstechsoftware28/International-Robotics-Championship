@@ -68,6 +68,9 @@ function buildConfirmationEmailContent({
       `4. Enter your Unique Team Registration ID: ${registrationId}`,
       "- All four team members share these common login credentials to view the team dashboard and download the Entry Pass.",
       "",
+      "Payment & Entry Pass:",
+      "Complete the ₹5,118 payment from your participant dashboard. The official Entry Pass becomes available only after Razorpay confirms successful payment.",
+      "",
       "Security Reminder: Your password and OTPs are never sent in confirmation emails. Keep your self-created password saved safely."
     ].join("\n"),
     html: `
@@ -93,6 +96,7 @@ function buildConfirmationEmailContent({
             <li>Enter your <strong>Team Registration ID:</strong> ${escapeHtml(registrationId)}</li>
           </ol>
         </div>
+        <p style="color:#9eb8d9; font-size:13px;"><strong>Payment &amp; Entry Pass:</strong> Complete the ₹5,118 payment from your participant dashboard. Your official Entry Pass becomes available only after Razorpay confirms successful payment.</p>
         <p style="color:#9eb8d9; font-size:13px;"><strong>Security Reminder:</strong> For your safety, your password is never included in this email. Keep it stored securely.</p>
       </div>
     `

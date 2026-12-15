@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import { createRequire } from "node:module";
 import test from "node:test";
 
@@ -40,8 +41,15 @@ function createMockFirestore() {
       async get() {
         return makeSnap(docId, ensureCollection(colName).get(docId));
       },
-      async set(data) {
-        ensureCollection(colName).set(docId, structuredClone(data));
+      async set(data, options = {}) {
+        const collection = ensureCollection(colName);
+        const current = collection.get(docId);
+        collection.set(
+          docId,
+          options.merge && current !== undefined
+            ? { ...structuredClone(current), ...structuredClone(data) }
+            : structuredClone(data)
+        );
       },
       async update(patch) {
         const col = ensureCollection(colName);
@@ -87,13 +95,13 @@ function createMockFirestore() {
       const ops = [];
       const tx = {
         get: (r) => r.get(),
-        set: (r, d) => ops.push({ t: "set", r, d }),
+        set: (r, d, options) => ops.push({ t: "set", r, d, options }),
         update: (r, p) => ops.push({ t: "update", r, p }),
         delete: (r) => ops.push({ t: "delete", r })
       };
       const out = await fn(tx);
       for (const op of ops) {
-        if (op.t === "set") await op.r.set(op.d);
+        if (op.t === "set") await op.r.set(op.d, op.options);
         if (op.t === "update") await op.r.update(op.p);
         if (op.t === "delete") await op.r.delete();
       }
@@ -572,7 +580,19 @@ test("Netlify Backend Full Flow: Grade IDs, Cloudinary authenticated uploads & r
 
   // 6. Public Entry Pass Verification returns non-PII only
   const tokenA = db._dump("teams").get(prepA.uid).verificationToken;
-  const passCheck = await handlers.verifyEntryPassPublic({ registrationId: "B10071", token: tokenA });
+  const lockedPassCheck = await handlers.verifyEntryPassPublic({
+    registrationId: "B10071",
+    token: tokenA
+  });
+  assert.equal(lockedPassCheck.valid, false);
+
+  await db.collection("passVerifications").doc(tokenA).update({
+    paymentStatus: "Paid"
+  });
+  const passCheck = await handlers.verifyEntryPassPublic({
+    registrationId: "B10071",
+    token: tokenA
+  });
   assert.equal(passCheck.valid, true);
   assert.equal(passCheck.teamName, "Bravo Bots");
   assert.equal("students" in passCheck, false);
@@ -589,6 +609,128 @@ test("Netlify HTTP utilities handle Bearer verification, JSON errors, and status
   assert.equal(res403.statusCode, 403);
   const res200 = jsonResponse(200, { ok: true });
   assert.equal(res200.statusCode, 200);
+});
+
+test("Razorpay payment verifies captured payment and unlocks the entry pass only after payment", async () => {
+  const db = createMockFirestore();
+  const teamUid = "uid-payment-team";
+  const registrationId = "A10080";
+  const verificationToken = "payment-pass-token";
+  db._dump("teams").set(teamUid, {
+    uid: teamUid,
+    ownerUid: teamUid,
+    registrationId,
+    teamName: "Payment Team",
+    paymentStatus: "Pending",
+    verificationToken
+  });
+  db._dump("passVerifications").set(verificationToken, {
+    valid: true,
+    registrationId,
+    teamName: "Payment Team",
+    paymentStatus: "Pending"
+  });
+
+  const keyId = "rzp_test_key";
+  const keySecret = "rzp_test_secret";
+  const fetchCalls = [];
+  const handlers = createNetlifyPortalHandlers({
+    db,
+    auth: {},
+    FieldValue: { serverTimestamp: () => "server-time" },
+    cloudinary: {},
+    cloudinaryConfig: { configured: false },
+    sendEmail: async () => ({ sent: false }),
+    brevoConfig: { configured: false },
+    razorpayConfig: {
+      configured: true,
+      keyId,
+      keySecret,
+      baseAmountPaise: 500000,
+      gatewayFeePaise: 10000,
+      gstPaise: 1800,
+      chargeAmountPaise: 511800,
+      currency: "INR"
+    },
+    fetchImpl: async (url, options = {}) => {
+      fetchCalls.push({ url, options });
+      if (url.endsWith("/orders")) {
+        return {
+          ok: true,
+          json: async () => ({
+            id: "order_payment_test",
+            amount: 511800,
+            currency: "INR"
+          })
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          id: "pay_payment_test",
+          order_id: "order_payment_test",
+          amount: 511800,
+          currency: "INR",
+          status: "captured",
+          method: "upi"
+        })
+      };
+    }
+  });
+  const contextAuth = { uid: teamUid };
+
+  const order = await handlers.createRazorpayPaymentOrder({}, contextAuth);
+  assert.equal(order.ok, true);
+  assert.equal(order.amountPaise, 511800);
+  assert.equal(order.currency, "INR");
+  const orderRequest = JSON.parse(fetchCalls[0].options.body);
+  assert.equal(orderRequest.amount, 511800);
+  assert.equal(orderRequest.currency, "INR");
+
+  await assert.rejects(
+    () =>
+      handlers.verifyRazorpayPayment(
+        {
+          orderId: order.orderId,
+          paymentId: "pay_payment_test",
+          signature: "invalid"
+        },
+        contextAuth
+      ),
+    (err) => err.code === "permission-denied"
+  );
+
+  const signature = crypto
+    .createHmac("sha256", keySecret)
+    .update(`${order.orderId}|pay_payment_test`)
+    .digest("hex");
+  const verified = await handlers.verifyRazorpayPayment(
+    {
+      orderId: order.orderId,
+      paymentId: "pay_payment_test",
+      signature
+    },
+    contextAuth
+  );
+
+  assert.equal(verified.ok, true);
+  assert.equal(verified.passUnlocked, true);
+  assert.equal(db._dump("teams").get(teamUid).paymentStatus, "Paid");
+  assert.equal(db._dump("teams").get(teamUid).transactionReferenceId, "pay_payment_test");
+  assert.equal(
+    db._dump("teams/uid-payment-team/payments").get("pay_payment_test").status,
+    "Paid"
+  );
+  assert.equal(
+    db._dump("passVerifications").get(verificationToken).paymentStatus,
+    "Paid"
+  );
+
+  const passCheck = await handlers.verifyEntryPassPublic({
+    registrationId,
+    token: verificationToken
+  });
+  assert.equal(passCheck.valid, true);
 });
 
 test("Phase 2 Frontend Migration: removes firebase/storage & firebase/functions, targets /api/*, fixes UI/metadata compatibility", async () => {
