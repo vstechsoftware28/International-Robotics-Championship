@@ -569,6 +569,7 @@ window.addEventListener(
 );
 
 // Initialize 3D scenes after the homepage shell is interactive.
+let heroController = null;
 let journeyController = null;
 
 Promise.all([
@@ -577,7 +578,9 @@ Promise.all([
   import("./scenes/competitionJourneys.js"),
   import("./scenes/globeExperience.js")
 ]).then(([heroModule, arenasModule, journeysModule, globeModule]) => {
-  heroModule.initHeroRobotScene(document.querySelector("#hero-canvas"));
+  heroController = heroModule.initHeroRobotScene(
+    document.querySelector("#hero-canvas")
+  );
   arenasModule.initCompetitionArenas(document.querySelector("#competitions"));
   const { initCompetitionJourneys } = journeysModule;
   const initializeCompetitionJourneys = () =>
@@ -826,7 +829,7 @@ if (!isReduced) {
     end: "bottom top",
     scrub: true,
     onUpdate: (self) => {
-      heroController.setScrollProgress(self.progress);
+      heroController?.setScrollProgress(self.progress);
       gsap.set(".hero-content", { y: self.progress * 55, opacity: 1 - self.progress * 0.55 });
     }
   });

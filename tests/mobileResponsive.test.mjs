@@ -19,8 +19,10 @@ test("Header navigation contains single Register Now CTA on the right and mobile
 });
 
 test("Hero 3D robot aligns responsive centering with CSS <=820px and <=520px breakpoints and caps mobile DPR", () => {
+  const mainSource = fs.readFileSync(path.resolve("src/main.js"), "utf8");
   const heroSource = fs.readFileSync(path.resolve("src/scenes/heroRobot.js"), "utf8");
 
+  assert.ok(mainSource.includes("heroController?.setScrollProgress(self.progress)"));
   assert.ok(heroSource.includes("w > 1080"));
   assert.ok(heroSource.includes("w > 820"));
   assert.ok(heroSource.includes("w > 520"));
