@@ -343,6 +343,28 @@ test("Clean submission UI strips Vercel/Netlify/API/HTTP/stack errors and preser
   assert.equal(failCheck.ok, false);
   assert.equal(/vercel|netlify|function_invocation|\/api\/|502/i.test(failCheck.message), false);
 
+  const originalConsoleError = console.error;
+  const loggedErrors = [];
+  console.error = (...args) => loggedErrors.push(args);
+  try {
+    const notFoundBackend = createFirebasePortalBackend({
+      fetchImpl: async () => ({
+        ok: false,
+        status: 404,
+        json: async () => ({
+          ok: false,
+          code: "not-found",
+          message: "Team registration record not found."
+        })
+      })
+    });
+    const missingTeam = await notFoundBackend.checkTeamNameAvailability("Missing Team");
+    assert.equal(missingTeam.ok, false);
+    assert.deepEqual(loggedErrors, []);
+  } finally {
+    console.error = originalConsoleError;
+  }
+
   const networkFailBackend = createFirebasePortalBackend({
     fetchImpl: async () => {
       throw new TypeError("Failed to fetch https://example.vercel.app/api/team-login");
@@ -389,7 +411,15 @@ test("Clean submission UI strips Vercel/Netlify/API/HTTP/stack errors and preser
   // Verify portalView.js preserves single form structure, has isSubmitting guard, clean button state, retry button, and no technical status messages
   const portalViewSrc = fs.readFileSync(path.resolve("src/portal/portalView.js"), "utf8");
   const firebaseSrc = fs.readFileSync(path.resolve("src/services/firebase.js"), "utf8");
+  const dashboardRenderer = portalViewSrc.slice(
+    portalViewSrc.indexOf("function renderDashboardMarkup"),
+    portalViewSrc.indexOf("export function initRegistrationPortal")
+  );
 
+  assert.ok(dashboardRenderer.includes("razorpayTestMode = false"));
+  assert.equal(dashboardRenderer.includes("portalBackend."), false);
+  assert.ok(portalViewSrc.includes("renderDashboardMarkup(teamRecord, portalBackend.razorpayTestMode)"));
+  assert.ok(firebaseSrc.includes("tokenResult.claims.admin === true"));
   assert.ok(portalViewSrc.includes("let isSubmitting = false;"));
   assert.ok(portalViewSrc.includes("if (isSubmitting) return;"));
   assert.ok(portalViewSrc.includes("Submitting Registration..."));

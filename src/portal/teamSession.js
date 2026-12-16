@@ -110,15 +110,20 @@ export function createTeamSessionManager(backend) {
   }
 
   async function logout() {
-    activeTeam = null;
+    clearLocalSession();
     await backend.signOutParticipant?.();
     return { ok: true };
+  }
+
+  function clearLocalSession() {
+    activeTeam = null;
   }
 
   return {
     login,
     refreshCurrentTeam,
     logout,
+    clearLocalSession,
     getActiveTeam: sanitizeActiveTeam,
     isAuthenticated: () => Boolean(activeTeam && activeTeam.isVerifiedSession)
   };

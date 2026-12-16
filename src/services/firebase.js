@@ -386,7 +386,11 @@ export function createFirebasePortalBackend({
 
     const data = await response.json().catch(() => ({}));
     if (!response.ok || data?.ok === false) {
-      const apiUnavailable = response.status === 404 || response.status === 502 || response.status === 503;
+      const expectedNotFound = response.status === 404 && data?.code === "not-found";
+      const apiUnavailable =
+        (response.status === 404 && !expectedNotFound) ||
+        response.status === 502 ||
+        response.status === 503;
       const defaultMsg =
         response.status >= 500 || apiUnavailable
           ? "The registration service is temporarily unavailable. Please try again in a moment."
@@ -1066,6 +1070,11 @@ export function createFirebasePortalBackend({
         return;
       }
       try {
+        const tokenResult = await getIdTokenResult(user);
+        if (tokenResult.claims.admin === true) {
+          callback({ authenticated: false, team: null, isAdmin: true });
+          return;
+        }
         const res = await fetchParticipantDashboard();
         if (res.ok && res.team) {
           callback({ authenticated: true, team: res.team });

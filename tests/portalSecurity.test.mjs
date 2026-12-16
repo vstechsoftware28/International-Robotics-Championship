@@ -5,6 +5,36 @@ import { createTeamSessionManager } from "../src/portal/teamSession.js";
 import { buildEntryPassPdfDocument } from "../src/portal/entryPassPdf.js";
 import { buildPassVerificationPayload } from "../src/portal/qrCode.js";
 
+test("Clearing a participant session preserves the separately authenticated Firebase account", async () => {
+  let signOutCalls = 0;
+  const team = {
+    uid: "team-uid",
+    registrationId: "A1001",
+    teamName: "Robot Team",
+    isVerifiedSession: true
+  };
+  const session = createTeamSessionManager({
+    async authenticateParticipant() {
+      return { ok: true, team };
+    },
+    async signOutParticipant() {
+      signOutCalls += 1;
+    }
+  });
+
+  const login = await session.login({
+    teamName: "Robot Team",
+    registrationId: "A1001",
+    password: "team-password"
+  });
+  assert.equal(login.ok, true);
+
+  session.clearLocalSession();
+  assert.equal(session.isAuthenticated(), false);
+  assert.equal(session.getActiveTeam(), null);
+  assert.equal(signOutCalls, 0);
+});
+
 /**
  * In-memory Firestore + Firebase Auth simulator enforcing the exact same
  * UID + Email + Registration ID isolation semantics as `firestore.rules`.

@@ -315,7 +315,7 @@ function loadRazorpayCheckout() {
   });
 }
 
-function renderDashboardMarkup(dashboard) {
+function renderDashboardMarkup(dashboard, razorpayTestMode = false) {
   const passId = dashboard.registrationId || "VSH-2026-PENDING";
   const isVerified = Boolean(dashboard.isVerifiedSession);
   const isDemo = Boolean(dashboard.isDemoRecord);
@@ -396,7 +396,7 @@ function renderDashboardMarkup(dashboard) {
                 <p class="payment-fee-note" id="payment-fee-note">
                   ₹5,000 registration fee + ₹118 gateway charge (2% ₹100 + ₹18 GST).
                   <strong>₹5,118 total payable</strong>
-                  ${portalBackend.razorpayTestMode ? '<span class="status-badge unconfirmed">Razorpay Test Mode</span>' : ""}
+                  ${razorpayTestMode ? '<span class="status-badge unconfirmed">Razorpay Test Mode</span>' : ""}
                 </p>
               `
               : ""
@@ -1561,7 +1561,7 @@ export function initRegistrationPortal({ onClose }) {
     const currentRenderToken = dashboardRenderToken;
     revokeDashboardObjectUrls();
 
-    dashboardMount.innerHTML = renderDashboardMarkup(teamRecord);
+    dashboardMount.innerHTML = renderDashboardMarkup(teamRecord, portalBackend.razorpayTestMode);
     dashboardMount.hidden = false;
     loginPanel.hidden = true;
 
@@ -2854,7 +2854,12 @@ export function initRegistrationPortal({ onClose }) {
   });
 
   if (!demoMode && typeof portalBackend.subscribeParticipantAuth === "function") {
-    portalBackend.subscribeParticipantAuth(async ({ authenticated }) => {
+    portalBackend.subscribeParticipantAuth(async ({ authenticated, isAdmin }) => {
+      if (isAdmin) {
+        sessionManager.clearLocalSession();
+        clearDashboardView();
+        return;
+      }
       if (authenticated) {
         const refreshed = await sessionManager.refreshCurrentTeam();
         if (refreshed.ok && refreshed.team && activeTab === "login" && !portalPage.hidden) {
