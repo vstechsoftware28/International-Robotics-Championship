@@ -1118,6 +1118,18 @@ export function createFirebasePortalBackend({
     return tokenResult.token;
   }
 
+  async function requireSuperAdminToken(services) {
+    const user = services.auth.currentUser;
+    if (!user) {
+      throw new Error("Superadmin authentication required.");
+    }
+    const tokenResult = await getIdTokenResult(user, true);
+    if (tokenResult?.claims?.admin !== true || tokenResult?.claims?.adminRole !== "superAdmin") {
+      throw new Error("Access denied: Superadmin role is required to manage administrator access.");
+    }
+    return tokenResult.token;
+  }
+
   async function fetchAdminRegistrations(filters = {}) {
     const services = ensureFirebaseServices();
     const idToken = await requireAdminToken(services);
@@ -1146,17 +1158,17 @@ export function createFirebasePortalBackend({
 
   async function fetchAdminUsers() {
     const services = ensureFirebaseServices();
-    const idToken = await requireAdminToken(services);
+    const idToken = await requireSuperAdminToken(services);
     return await callPortalApi("admin-users", { method: "GET", idToken });
   }
 
-  async function setAdminUserAccess({ action, email = "", uid = "" }) {
+  async function setAdminUserAccess({ action, email = "", uid = "", role = "mainAdmin" }) {
     const services = ensureFirebaseServices();
-    const idToken = await requireAdminToken(services);
+    const idToken = await requireSuperAdminToken(services);
     return await callPortalApi("admin-users", {
       method: "POST",
       idToken,
-      body: { action, email, uid }
+      body: { action, email, uid, role }
     });
   }
 
@@ -1223,6 +1235,7 @@ export function createFirebasePortalBackend({
       return {
         ok: true,
         adminEmail: credential.user.email || emailTrimmed,
+        adminRole: tokenResult.claims.adminRole === "superAdmin" ? "superAdmin" : "mainAdmin",
         dataset
       };
     } catch (err) {
@@ -1519,7 +1532,12 @@ export function createFirebasePortalBackend({
       }
       const dataset = await fetchAdminRegistrations();
       if (!dataset.ok) return { ok: false, participantDenied: false };
-      return { ok: true, adminEmail: user.email || "", dataset };
+      return {
+        ok: true,
+        adminEmail: user.email || "",
+        adminRole: tokenResult.claims.adminRole === "superAdmin" ? "superAdmin" : "mainAdmin",
+        dataset
+      };
     } catch {
       return { ok: false, participantDenied: false };
     }

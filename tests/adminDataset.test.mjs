@@ -381,8 +381,16 @@ test("Phase 4B Finalized Firestore Rules & Admin Claim Script Guards", async () 
   assert.throws(() => assertAdminProjectAllowed("other-project"), /Security block/);
   assert.doesNotThrow(() => assertAdminProjectAllowed("international-robotics-c-39d9c"));
 
-  assert.deepEqual(parseAdminCliArgs(["--uid", "org-uid-1"]), { uid: "org-uid-1", confirm: false });
-  assert.deepEqual(parseAdminCliArgs(["--uid=org-uid-1", "--confirm"]), { uid: "org-uid-1", confirm: true });
+  assert.deepEqual(parseAdminCliArgs(["--uid", "org-uid-1"]), {
+    uid: "org-uid-1",
+    confirm: false,
+    role: "mainAdmin"
+  });
+  assert.deepEqual(parseAdminCliArgs(["--uid=org-uid-1", "--role=superAdmin", "--confirm"]), {
+    uid: "org-uid-1",
+    confirm: true,
+    role: "superAdmin"
+  });
 
   const db = createMockAdminDb();
   await db.collection("teams").doc("student-uid-1").set({ ownerUid: "student-uid-1", registrationId: "A1001" });
@@ -429,7 +437,7 @@ test("Phase 4B Finalized Firestore Rules & Admin Claim Script Guards", async () 
   assert.equal(dryRes.dryRun, true);
   assert.equal(setClaimsCalled, null);
 
-  // Confirmed assignment preserves existing claims and sets ONLY admin: true
+  // Confirmed assignment preserves existing claims and assigns the default Main Admin role
   const okRes = await grantAdminClaimSafely({
     projectId: "international-robotics-c-39d9c",
     uid: "organizer-uid-9",
@@ -440,7 +448,20 @@ test("Phase 4B Finalized Firestore Rules & Admin Claim Script Guards", async () 
   assert.equal(okRes.dryRun, false);
   assert.deepEqual(setClaimsCalled, {
     uid: "organizer-uid-9",
-    claims: { reviewerTier: "lead", admin: true }
+    claims: { reviewerTier: "lead", admin: true, adminRole: "mainAdmin" }
+  });
+
+  await grantAdminClaimSafely({
+    projectId: "international-robotics-c-39d9c",
+    uid: "organizer-uid-9",
+    role: "superAdmin",
+    confirm: true,
+    auth: mockAuth,
+    db
+  });
+  assert.deepEqual(setClaimsCalled, {
+    uid: "organizer-uid-9",
+    claims: { reviewerTier: "lead", admin: true, adminRole: "superAdmin" }
   });
 });
 
@@ -1115,11 +1136,11 @@ test("Admin Credential Management: safe claim revocation, reauthentication, veri
   // 1. CLI parsing supports --revoke while keeping default grant signature clean
   assert.deepEqual(
     parseAdminCliArgs(["--uid", "old-org-1", "--revoke"]),
-    { uid: "old-org-1", confirm: false, revoke: true }
+    { uid: "old-org-1", confirm: false, role: "mainAdmin", revoke: true }
   );
   assert.deepEqual(
     parseAdminCliArgs(["--uid=old-org-1", "--revoke", "--confirm"]),
-    { uid: "old-org-1", confirm: true, revoke: true }
+    { uid: "old-org-1", confirm: true, role: "mainAdmin", revoke: true }
   );
 
   // 2. Revocation blocks inventorymanage-19139
@@ -1172,6 +1193,28 @@ test("Admin Credential Management: safe claim revocation, reauthentication, veri
     auth: mockAuth
   });
   assert.equal(alreadyRevoked.alreadyRevoked, true);
+
+  await assert.rejects(
+    () => revokeAdminClaimSafely({
+      projectId: "international-robotics-c-39d9c",
+      uid: "only-superadmin",
+      confirm: true,
+      auth: {
+        async getUser(uid) {
+          return { uid, customClaims: { admin: true, adminRole: "superAdmin" } };
+        },
+        async listUsers() {
+          return {
+            users: [{
+              uid: "only-superadmin",
+              customClaims: { admin: true, adminRole: "superAdmin" }
+            }]
+          };
+        }
+      }
+    }),
+    /last Superadmin/
+  );
 
   // 4. Verify Firebase Auth reauthentication, password update, verified email update & zero hardcoded credentials
   const firebaseSrc = fs.readFileSync(path.resolve("src/services/firebase.js"), "utf8");

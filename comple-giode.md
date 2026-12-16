@@ -72,10 +72,12 @@ The current API dispatcher and Netlify handlers are the current backend path. Th
 
 ### Admin access and operations
 
-- Admin access is one role: Firebase custom claim `admin === true`.
-- Admin API calls require a verified Firebase bearer token and the admin claim; frontend checks are not the security boundary.
+- Admin roles are `mainAdmin` and `superAdmin`; both carry `admin === true` plus `adminRole`.
+- Main Admins can manage registrations, payments/refunds, settings, exports, and audit history. Only Superadmins can list, grant, change, or revoke administrator roles.
+- Legacy accounts with `admin === true` and no `adminRole` are treated as Main Admins.
+- Admin API calls require a verified Firebase bearer token and server-side role checks; frontend visibility is not the security boundary.
 - Admin functions include registrations, payment listing, refund/reconciliation, CSV/XLSX exports, manual registrations, confirmation-email retry, analytics, competition/registration settings, admin-account listing/grant/revoke, and audit history.
-- The backend prevents self-revocation and revoking the last admin through the admin UI flow.
+- The backend rejects participant-linked accounts, blocks self-demotion/revocation, and protects the last Superadmin.
 
 ## Data and external services
 
@@ -218,7 +220,7 @@ These are not merely wrappers around `netlify/functions/_lib/portalHandlers.js`;
 
 ### Scripts: `scripts/`
 
-- `scripts/admin/set-admin-claim.mjs`: guarded dry-run/confirm grant/revoke of the admin claim.
+- `scripts/admin/set-admin-claim.mjs`: guarded dry-run/confirm assignment or revocation of Main Admin/Superadmin claims.
 - `scripts/admin/retry-confirmation-emails.mjs`: operator script for retrying queued confirmation emails.
 - `scripts/backup/backupLib.mjs`: project-guarded encrypted backup snapshot, encryption/decryption, and restore logic.
 - `scripts/backup/export-backup.mjs`, `restore-backup.mjs`: backup export/restore CLIs.
@@ -294,7 +296,7 @@ There is currently no `npm test` script; use `node --test tests/*.test.mjs` dire
 2. Set and verify server variables in the provider without exposing values: Firebase Admin, Cloudinary, Brevo, Firebase web API key for server-side password verification, Razorpay server pair, and `CRON_SECRET`.
 3. Set the browser-facing Firebase configuration and matching `VITE_RAZORPAY_KEY_ID` as build-time variables.
 4. Confirm Firestore rules and required indexes are deployed to the intended Firebase project.
-5. Ensure the admin account has the `admin === true` claim and test access using a non-admin account as a negative check.
+5. Ensure at least one separate organizer account has `admin === true` and `adminRole === "superAdmin"`; test Main Admin restrictions and participant denial.
 6. Configure/monitor the external schedule for email queue draining and stale-draft cleanup.
 7. Run tests/build, deploy to a preview environment, then smoke-test registration, login, private documents, payment success/failure, reconciliation, refund, pass invalidation, admin controls, and email delivery.
 8. Confirm support, privacy/guardian consent, refund policy, and data-retention procedures before accepting real student information.

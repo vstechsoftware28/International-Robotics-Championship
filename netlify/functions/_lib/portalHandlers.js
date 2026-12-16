@@ -2500,6 +2500,16 @@ function createNetlifyPortalHandlers({
     }
   }
 
+  function assertSuperAdminAuthorized(contextAuth) {
+    assertAdminAuthorized(contextAuth);
+    if (contextAuth.adminRole !== "superAdmin") {
+      throw new PortalError(
+        "permission-denied",
+        "Access denied: Superadmin role is required to manage administrator access."
+      );
+    }
+  }
+
   async function recordAdminAudit(contextAuth, action, targetId, details = {}) {
     const auditId = crypto.randomUUID();
     const auditRef = db.collection("adminAuditLogs").doc(auditId);
@@ -2532,8 +2542,7 @@ function createNetlifyPortalHandlers({
     return { ok: true, events };
   }
 
-  async function listAdminUsers(contextAuth) {
-    assertAdminAuthorized(contextAuth);
+  async function collectAdminUsers() {
     if (typeof auth.listUsers !== "function") {
       throw new PortalError("unavailable", "Admin account listing is unavailable.");
     }
@@ -2549,7 +2558,8 @@ function createNetlifyPortalHandlers({
             email: user.email || "",
             displayName: user.displayName || "",
             disabled: Boolean(user.disabled),
-            createdAt: user.metadata?.creationTime || ""
+            createdAt: user.metadata?.creationTime || "",
+            role: user.customClaims.adminRole === "superAdmin" ? "superAdmin" : "mainAdmin"
           });
         }
       }
@@ -2559,11 +2569,20 @@ function createNetlifyPortalHandlers({
     return { ok: true, admins };
   }
 
+  async function listAdminUsers(contextAuth) {
+    assertSuperAdminAuthorized(contextAuth);
+    return await collectAdminUsers();
+  }
+
   async function setAdminUserAccess(data = {}, contextAuth) {
-    assertAdminAuthorized(contextAuth);
+    assertSuperAdminAuthorized(contextAuth);
     const action = cleanString(data.action, 20).toLowerCase();
     if (action !== "grant" && action !== "revoke") {
       throw new PortalError("invalid-argument", "Choose grant or revoke admin access.");
+    }
+    const role = cleanString(data.role || "mainAdmin", 24);
+    if (action === "grant" && role !== "mainAdmin" && role !== "superAdmin") {
+      throw new PortalError("invalid-argument", "Choose Main Admin or Superadmin.");
     }
 
     let user;
@@ -2586,37 +2605,87 @@ function createNetlifyPortalHandlers({
     }
 
     const wasAdmin = user.customClaims?.admin === true;
-    if (action === "grant" && wasAdmin) {
-      return { ok: true, changed: false, message: "This account already has admin access." };
-    }
     if (action === "revoke" && !wasAdmin) {
       return { ok: true, changed: false, message: "This account does not have admin access." };
     }
-    if (action === "revoke") {
-      if (user.uid === contextAuth.uid) {
-        throw new PortalError("failed-precondition", "Ask another administrator to revoke your own access.");
+
+    const existingRole = user.customClaims?.adminRole === "superAdmin"
+      ? "superAdmin"
+      : "mainAdmin";
+    const targetRole = action === "grant" ? role : "";
+    if (action === "grant") {
+      if (user.customClaims?.teamRegId) {
+        throw new PortalError(
+          "failed-precondition",
+          "Participant-linked Firebase accounts cannot be made administrators. Use a separate organizer account."
+        );
       }
-      const currentAdmins = await listAdminUsers(contextAuth);
-      if (currentAdmins.admins.length <= 1) {
-        throw new PortalError("failed-precondition", "Cannot revoke the last administrator account.");
+      const [teamSnap, draftSnap, registrationSnap] = await Promise.all([
+        db.collection("teams").doc(user.uid).get(),
+        db.collection("draftRegistrations").doc(user.uid).get(),
+        db.collection("registrationIds").where("uid", "==", user.uid).limit(1).get()
+      ]);
+      if (teamSnap.exists || draftSnap.exists || !registrationSnap.empty) {
+        throw new PortalError(
+          "failed-precondition",
+          "Participant-linked Firebase accounts cannot be made administrators. Use a separate organizer account."
+        );
+      }
+      if (wasAdmin && existingRole === targetRole) {
+        return { ok: true, changed: false, role: targetRole, message: "This account already has that admin role." };
+      }
+      if (user.uid === contextAuth.uid && existingRole === "superAdmin" && targetRole !== "superAdmin") {
+        throw new PortalError(
+          "failed-precondition",
+          "Ask another Superadmin to change your own role."
+        );
+      }
+    }
+
+    const isRemovingSuperAdmin =
+      wasAdmin &&
+      existingRole === "superAdmin" &&
+      (action === "revoke" || targetRole !== "superAdmin");
+    if (isRemovingSuperAdmin) {
+      if (user.uid === contextAuth.uid) {
+        throw new PortalError(
+          "failed-precondition",
+          "Ask another Superadmin to change or revoke your own access."
+        );
+      }
+      const currentAdmins = await collectAdminUsers();
+      const superAdminCount = currentAdmins.admins.filter((admin) => admin.role === "superAdmin").length;
+      if (superAdminCount <= 1) {
+        throw new PortalError("failed-precondition", "Cannot remove or demote the last Superadmin.");
       }
     }
 
     const nextClaims = { ...(user.customClaims || {}) };
-    if (action === "grant") nextClaims.admin = true;
-    else delete nextClaims.admin;
+    if (action === "grant") {
+      nextClaims.admin = true;
+      nextClaims.adminRole = targetRole;
+    } else {
+      delete nextClaims.admin;
+      delete nextClaims.adminRole;
+    }
     await auth.setCustomUserClaims(user.uid, nextClaims);
     if (typeof auth.revokeRefreshTokens === "function") {
       await auth.revokeRefreshTokens(user.uid);
     }
-    await recordAdminAudit(contextAuth, `admin.${action}`, user.uid, {
+    const auditAction = action === "grant" && wasAdmin ? "admin.role_changed" : `admin.${action}`;
+    await recordAdminAudit(contextAuth, auditAction, user.uid, {
       targetEmail: user.email || "",
-      targetDisplayName: user.displayName || ""
+      targetDisplayName: user.displayName || "",
+      previousRole: wasAdmin ? existingRole : "",
+      role: action === "grant" ? targetRole : ""
     });
     return {
       ok: true,
       changed: true,
-      message: action === "grant" ? "Admin access granted." : "Admin access revoked."
+      role: action === "grant" ? targetRole : "",
+      message: action === "grant"
+        ? `Admin access granted as ${targetRole === "superAdmin" ? "Superadmin" : "Main Admin"}.`
+        : "Admin access revoked."
     };
   }
 

@@ -798,12 +798,12 @@ test("Razorpay payment verifies captured payment and unlocks the entry pass only
   assert.equal(passCheck.valid, true);
 });
 
-test("Admin settings, single-role access management, and audit history are protected and persistent", async () => {
+test("Admin settings, role-based access management, and audit history are protected and persistent", async () => {
   const db = createMockFirestore();
   const auth = createMockAuth();
   const owner = await auth.createUser({ email: "owner@irc.test", displayName: "Owner" });
   const newAdmin = await auth.createUser({ email: "admin@irc.test", displayName: "Organizer" });
-  await auth.setCustomUserClaims(owner.uid, { admin: true });
+  await auth.setCustomUserClaims(owner.uid, { admin: true, adminRole: "superAdmin" });
 
   await db.collection("systemConfig").doc("portalStatus").set({
     totalTeams: 12,
@@ -822,7 +822,12 @@ test("Admin settings, single-role access management, and audit history are prote
     razorpayConfig: { configured: false, baseAmountPaise: 500000 },
     now: () => Date.parse("2026-12-15T00:00:00.000Z")
   });
-  const adminAuth = { uid: owner.uid, email: owner.email, admin: true };
+  const adminAuth = {
+    uid: owner.uid,
+    email: owner.email,
+    admin: true,
+    adminRole: "superAdmin"
+  };
 
   const updated = await handlers.updateAdminSettings({
     registrationOpen: true,
@@ -851,7 +856,47 @@ test("Admin settings, single-role access management, and audit history are prote
   }, adminAuth);
   assert.equal(grant.changed, true);
   assert.equal(auth._getUid(newAdmin.uid).customClaims.admin, true);
-  assert.equal((await handlers.listAdminUsers(adminAuth)).admins.length, 2);
+  assert.equal(auth._getUid(newAdmin.uid).customClaims.adminRole, "mainAdmin");
+  const admins = await handlers.listAdminUsers(adminAuth);
+  assert.equal(admins.admins.length, 2);
+  assert.equal(admins.admins.find((user) => user.uid === newAdmin.uid).role, "mainAdmin");
+  await assert.rejects(
+    () => handlers.listAdminUsers({ uid: newAdmin.uid, admin: true, adminRole: "mainAdmin" }),
+    (err) => err.code === "permission-denied"
+  );
+  await assert.rejects(
+    () => handlers.setAdminUserAccess({ action: "grant", email: "third@irc.test" }, {
+      uid: newAdmin.uid,
+      admin: true,
+      adminRole: "mainAdmin"
+    }),
+    (err) => err.code === "permission-denied"
+  );
+  const promoted = await handlers.setAdminUserAccess({
+    action: "grant",
+    email: newAdmin.email,
+    role: "superAdmin"
+  }, adminAuth);
+  assert.equal(promoted.changed, true);
+  assert.equal(auth._getUid(newAdmin.uid).customClaims.adminRole, "superAdmin");
+  const demoted = await handlers.setAdminUserAccess({
+    action: "grant",
+    uid: newAdmin.uid,
+    role: "mainAdmin"
+  }, adminAuth);
+  assert.equal(demoted.changed, true);
+  assert.equal(auth._getUid(newAdmin.uid).customClaims.adminRole, "mainAdmin");
+
+  const participant = await auth.createUser({ email: "participant@irc.test" });
+  await auth.setCustomUserClaims(participant.uid, { teamRegId: "A10071" });
+  await assert.rejects(
+    () => handlers.setAdminUserAccess({
+      action: "grant",
+      email: participant.email,
+      role: "superAdmin"
+    }, adminAuth),
+    (err) => err.code === "failed-precondition"
+  );
 
   const revoke = await handlers.setAdminUserAccess({ action: "revoke", uid: newAdmin.uid }, adminAuth);
   assert.equal(revoke.changed, true);
@@ -868,7 +913,7 @@ test("Admin settings, single-role access management, and audit history are prote
   const audit = await handlers.listAdminAuditLogs(adminAuth);
   assert.deepEqual(
     audit.events.map((entry) => entry.action).sort(),
-    ["admin.grant", "admin.revoke", "settings.updated"]
+    ["admin.grant", "admin.revoke", "admin.role_changed", "admin.role_changed", "settings.updated"]
   );
 });
 

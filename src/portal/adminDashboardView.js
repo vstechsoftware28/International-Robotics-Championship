@@ -513,7 +513,7 @@ export function initAdminDashboard({ onClose } = {}) {
           <span class="section-tag">ORGANIZER ADMIN PANEL · VISHAWAYANTAR - IRC · VS TECH HORIZON</span>
           <h1>Competition <span class="accent-text">Control Center</span></h1>
           <p>
-            Authorized organizer portal protected by Firebase Authentication custom claim <code>admin === true</code> and server-verified APIs.
+            Authorized organizer portal with server-verified Main Admin and Superadmin roles.
           </p>
         </div>
 
@@ -1074,13 +1074,13 @@ export function initAdminDashboard({ onClose } = {}) {
                 <form class="portal-card admin-toolbar-card" id="admin-add-user-form" novalidate>
                   <div class="portal-section-head">
                     <div>
-                      <span class="portal-step-code">SINGLE ADMIN ROLE</span>
+                      <span class="portal-step-code">ROLE-BASED ACCESS</span>
                       <h3>Manage Administrator Access</h3>
                     </div>
                     <span class="section-status-pill">Existing Firebase account required</span>
                   </div>
                   <p class="login-security-note">
-                    Admin access grants full organizer permissions. Add only trusted accounts. Changes invalidate existing refresh tokens; users must sign in again.
+                    Main Admins can operate the portal but cannot manage administrators. Superadmins can grant, change, and revoke admin roles. Participant-linked accounts are not eligible.
                   </p>
                   <div class="portal-field-grid">
                     <div class="portal-field">
@@ -1088,8 +1088,15 @@ export function initAdminDashboard({ onClose } = {}) {
                       <input id="admin-new-user-email" type="email" autocomplete="off" required />
                     </div>
                     <div class="portal-field">
+                      <label for="admin-new-user-role">Administrator role</label>
+                      <select id="admin-new-user-role" required>
+                        <option value="mainAdmin">Main Admin</option>
+                        <option value="superAdmin">Superadmin</option>
+                      </select>
+                    </div>
+                    <div class="portal-field">
                       <label>&nbsp;</label>
-                      <button type="submit" class="button-primary" id="admin-add-user-btn">Grant Admin Access</button>
+                      <button type="submit" class="button-primary" id="admin-add-user-btn">Grant Role</button>
                     </div>
                   </div>
                   <div class="portal-feedback" id="admin-users-feedback" role="status" aria-live="polite" hidden></div>
@@ -1098,7 +1105,7 @@ export function initAdminDashboard({ onClose } = {}) {
                   <div class="dash-payment-table-wrap">
                     <table class="dash-payment-table admin-teams-table">
                       <thead>
-                        <tr><th>Admin Name</th><th>Email</th><th>UID</th><th>Account Status</th><th>Created</th><th>Action</th></tr>
+                        <tr><th>Admin Name</th><th>Email</th><th>UID</th><th>Role</th><th>Account Status</th><th>Created</th><th>Action</th></tr>
                       </thead>
                       <tbody id="admin-users-tbody"></tbody>
                     </table>
@@ -1339,6 +1346,7 @@ node --env-file=.env scripts/admin/set-admin-claim.mjs --uid &lt;OLD_UID&gt; --r
 
   let activeDataset = null;
   let adminEmail = "";
+  let activeAdminRole = "mainAdmin";
   let activeSection = "overview";
   let currentPage = 1;
   let detailRenderToken = 0;
@@ -1428,6 +1436,9 @@ node --env-file=.env scripts/admin/set-admin-claim.mjs --uid &lt;OLD_UID&gt; --r
   }
 
   function switchSection(sectionId) {
+    if (sectionId === "admins" && activeAdminRole !== "superAdmin") {
+      sectionId = "overview";
+    }
     activeSection = sectionId;
     root.querySelectorAll("[data-admin-section]").forEach((btn) => {
       btn.classList.toggle("is-active", btn.dataset.adminSection === sectionId);
@@ -1694,7 +1705,7 @@ node --env-file=.env scripts/admin/set-admin-claim.mjs --uid &lt;OLD_UID&gt; --r
       const result = await backend.fetchAdminUsers();
       if (!result?.ok) throw new Error(result?.message || "Unable to load administrator accounts.");
       if (!result.admins?.length) {
-        adminsTbody.innerHTML = `<tr><td colspan="6" class="admin-empty-row">No administrator accounts found.</td></tr>`;
+        adminsTbody.innerHTML = `<tr><td colspan="7" class="admin-empty-row">No administrator accounts found.</td></tr>`;
         return;
       }
       adminsTbody.innerHTML = result.admins.map((admin) => `
@@ -1702,9 +1713,15 @@ node --env-file=.env scripts/admin/set-admin-claim.mjs --uid &lt;OLD_UID&gt; --r
           <td>${escapeHtml(admin.displayName || "—")}</td>
           <td class="mono">${escapeHtml(admin.email || "—")}</td>
           <td class="mono">${escapeHtml(admin.uid)}</td>
+          <td>${admin.role === "superAdmin" ? "Superadmin" : "Main Admin"}</td>
           <td>${admin.disabled ? "Disabled" : "Active"}</td>
           <td class="mono">${escapeHtml(admin.createdAt ? formatDateTime(admin.createdAt) : "—")}</td>
-          <td><button type="button" class="portal-ghost-btn admin-view-btn" data-revoke-admin-uid="${escapeHtml(admin.uid)}">Revoke</button></td>
+          <td>
+            <button type="button" class="portal-ghost-btn admin-view-btn" data-set-admin-role="${admin.role === "superAdmin" ? "mainAdmin" : "superAdmin"}" data-admin-uid="${escapeHtml(admin.uid)}">
+              Make ${admin.role === "superAdmin" ? "Main Admin" : "Superadmin"}
+            </button>
+            <button type="button" class="portal-ghost-btn admin-view-btn" data-revoke-admin-uid="${escapeHtml(admin.uid)}">Revoke</button>
+          </td>
         </tr>
       `).join("");
     } catch (error) {
@@ -1868,14 +1885,20 @@ node --env-file=.env scripts/admin/set-admin-claim.mjs --uid &lt;OLD_UID&gt; --r
     renderAccountActivityRows(allTeams);
   }
 
-  function showWorkspace(dataset, email) {
+  function showWorkspace(dataset, email, role = "mainAdmin") {
     activeDataset = dataset;
     adminEmail = email;
+    activeAdminRole = role === "superAdmin" ? "superAdmin" : "mainAdmin";
     clearDatasetError();
     if (participantDeniedBox) participantDeniedBox.hidden = true;
     if (sessionLabel) {
-      sessionLabel.textContent = `Signed in as authorized organizer (${email}) · Project: international-robotics-c-39d9c.`;
+      const roleLabel = activeAdminRole === "superAdmin" ? "Superadmin" : "Main Admin";
+      sessionLabel.textContent = `Signed in as ${roleLabel} (${email}) · Project: international-robotics-c-39d9c.`;
     }
+    const adminAccessNav = root.querySelector('[data-admin-section="admins"]');
+    const adminAccessPanel = root.querySelector('[data-admin-panel="admins"]');
+    if (adminAccessNav) adminAccessNav.hidden = activeAdminRole !== "superAdmin";
+    if (adminAccessPanel && activeAdminRole !== "superAdmin") adminAccessPanel.hidden = true;
     if (securityEmailEl) {
       securityEmailEl.textContent = email || "—";
     }
@@ -1939,6 +1962,7 @@ node --env-file=.env scripts/admin/set-admin-claim.mjs --uid &lt;OLD_UID&gt; --r
     stopAutoSyncListeners();
     activeDataset = null;
     adminEmail = "";
+    activeAdminRole = "mainAdmin";
     currentPage = 1;
     detailRenderToken += 1;
     revokeAdminObjectUrls();
@@ -2041,7 +2065,7 @@ node --env-file=.env scripts/admin/set-admin-claim.mjs --uid &lt;OLD_UID&gt; --r
     try {
       const dataset = await backend.fetchAdminRegistrations();
       if (dataset?.ok) {
-        showWorkspace(dataset, adminEmail);
+        showWorkspace(dataset, adminEmail, activeAdminRole);
         if (successMsg) showFeedback(actionFeedback, "success", successMsg);
       } else {
         const errMsg = dataset?.message || "Unable to refresh registration dataset from backend.";
@@ -2131,7 +2155,7 @@ node --env-file=.env scripts/admin/set-admin-claim.mjs --uid &lt;OLD_UID&gt; --r
       if (res.ok && res.dataset) {
         loginForm.reset();
         switchSection("overview");
-        showWorkspace(res.dataset, res.adminEmail);
+        showWorkspace(res.dataset, res.adminEmail, res.adminRole);
       } else {
         showFeedback(loginFeedback, "warning", res.message || "Admin authentication failed.");
       }
@@ -2294,10 +2318,11 @@ node --env-file=.env scripts/admin/set-admin-claim.mjs --uid &lt;OLD_UID&gt; --r
     clearFeedback(adminUsersFeedback);
     const emailInput = root.querySelector("#admin-new-user-email");
     const email = emailInput?.value.trim() || "";
+    const role = root.querySelector("#admin-new-user-role")?.value || "mainAdmin";
     if (!email) return;
     const confirmed = await openConfirmDialog({
-      title: "Grant Full Admin Access",
-      message: `Grant full organizer administrator permissions to ${email}?`,
+      title: `Grant ${role === "superAdmin" ? "Superadmin" : "Main Admin"} Access`,
+      message: `Grant ${role === "superAdmin" ? "Superadmin" : "Main Admin"} permissions to ${email}?`,
       confirmLabel: "Grant Access"
     });
     if (!confirmed) return;
@@ -2305,7 +2330,7 @@ node --env-file=.env scripts/admin/set-admin-claim.mjs --uid &lt;OLD_UID&gt; --r
     const grantButton = root.querySelector("#admin-add-user-btn");
     if (grantButton) grantButton.disabled = true;
     try {
-      const result = await backend.setAdminUserAccess({ action: "grant", email });
+      const result = await backend.setAdminUserAccess({ action: "grant", email, role });
       if (!result?.ok) throw new Error(result?.message || "Unable to grant admin access.");
       showFeedback(adminUsersFeedback, "success", result.message || "Admin access granted.");
       adminUsersForm.reset();
@@ -2319,6 +2344,32 @@ node --env-file=.env scripts/admin/set-admin-claim.mjs --uid &lt;OLD_UID&gt; --r
   });
 
   adminsTbody?.addEventListener("click", async (e) => {
+    const roleButton = e.target.closest("[data-set-admin-role]");
+    if (roleButton) {
+      const uid = roleButton.dataset.adminUid;
+      const role = roleButton.dataset.setAdminRole;
+      const roleLabel = role === "superAdmin" ? "Superadmin" : "Main Admin";
+      const confirmed = await openConfirmDialog({
+        title: `Change Role to ${roleLabel}`,
+        message: `Change this administrator's role to ${roleLabel}?`,
+        confirmLabel: "Change Role"
+      });
+      if (!confirmed) return;
+      roleButton.disabled = true;
+      try {
+        const result = await backend.setAdminUserAccess({ action: "grant", uid, role });
+        if (!result?.ok) throw new Error(result?.message || "Unable to change administrator role.");
+        showFeedback(adminUsersFeedback, "success", result.message || "Administrator role updated.");
+        await loadAdminUsers();
+        await loadAdminAuditLogs();
+      } catch (error) {
+        showFeedback(adminUsersFeedback, "warning", error?.message || "Unable to change administrator role.");
+      } finally {
+        roleButton.disabled = false;
+      }
+      return;
+    }
+
     const revokeButton = e.target.closest("[data-revoke-admin-uid]");
     if (!revokeButton) return;
     const uid = revokeButton.dataset.revokeAdminUid;
@@ -2691,7 +2742,7 @@ node --env-file=.env scripts/admin/set-admin-claim.mjs --uid &lt;OLD_UID&gt; --r
         try {
           const restored = await backend.restoreActiveAdminSession();
           if (restored.ok && restored.dataset) {
-            showWorkspace(restored.dataset, restored.adminEmail);
+            showWorkspace(restored.dataset, restored.adminEmail, restored.adminRole);
           } else if (restored.participantDenied) {
             clearAdminWorkspace();
             showFeedback(

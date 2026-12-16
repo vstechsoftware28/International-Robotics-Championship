@@ -26,6 +26,7 @@ export function parseAdminCliArgs(argv = []) {
   let uid = "";
   let confirm = false;
   let revoke = false;
+  let role = "mainAdmin";
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = String(argv[i] || "").trim();
@@ -42,27 +43,59 @@ export function parseAdminCliArgs(argv = []) {
       i += 1;
       continue;
     }
+    if (arg === "--role") {
+      role = String(argv[i + 1] || "").trim();
+      i += 1;
+      continue;
+    }
     if (arg.startsWith("--uid=")) {
       uid = arg.slice("--uid=".length).trim();
+      continue;
+    }
+    if (arg.startsWith("--role=")) {
+      role = arg.slice("--role=".length).trim();
     }
   }
 
-  return revoke ? { uid, confirm, revoke: true } : { uid, confirm };
+  return revoke ? { uid, confirm, role, revoke: true } : { uid, confirm, role };
+}
+
+async function countOtherSuperAdmins(auth, excludedUid) {
+  if (typeof auth.listUsers !== "function") {
+    throw new Error("Cannot safely change the Superadmin role without listing existing admins.");
+  }
+  let count = 0;
+  let pageToken;
+  do {
+    const page = await auth.listUsers(1000, pageToken);
+    count += (page.users || []).filter(
+      (user) =>
+        user.uid !== excludedUid &&
+        user.customClaims?.admin === true &&
+        user.customClaims?.adminRole === "superAdmin"
+    ).length;
+    pageToken = page.pageToken;
+  } while (pageToken);
+  return count;
 }
 
 /**
- * Safely assigns `{ admin: true }` to a verified organizer Firebase Auth UID
- * while preserving unrelated custom claims and refusing any UID linked to a team registration.
+ * Safely assigns an organizer role to an eligible Firebase Auth UID, preserving
+ * unrelated custom claims and refusing any UID linked to a team registration.
  * Defaults to dry-run preview unless `confirm === true` is explicitly passed.
  */
 export async function grantAdminClaimSafely({
   projectId,
   uid,
+  role = "mainAdmin",
   confirm = false,
   auth,
   db
 }) {
   assertAdminProjectAllowed(projectId);
+  if (role !== "mainAdmin" && role !== "superAdmin") {
+    throw new Error("Admin role must be mainAdmin or superAdmin.");
+  }
 
   const cleanUid = String(uid || "").trim();
   if (!cleanUid || cleanUid.length > 128 || /[\s/\\]/.test(cleanUid)) {
@@ -84,6 +117,7 @@ export async function grantAdminClaimSafely({
     userRecord?.customClaims && typeof userRecord.customClaims === "object"
       ? { ...userRecord.customClaims }
       : {};
+  const isRoleChange = existingClaims.admin === true && existingClaims.adminRole !== role;
 
   // 2. Reject any UID associated with a team/student registration
   if (existingClaims.teamRegId) {
@@ -104,21 +138,23 @@ export async function grantAdminClaimSafely({
     );
   }
 
-  const nextClaims = {
-    ...existingClaims,
-    admin: true
-  };
-
-  if (existingClaims.admin === true) {
+  const nextClaims = { ...existingClaims, admin: true, adminRole: role };
+  if (existingClaims.admin === true && existingClaims.adminRole === role) {
     return {
       ok: true,
       dryRun: false,
       alreadyAdmin: true,
+      role,
       projectId,
       uid: cleanUid,
       claimKeys: Object.keys(nextClaims),
-      message: "Organizer UID already has admin: true claim configured."
+      message: `Organizer UID already has the ${role} role configured.`
     };
+  }
+  if (existingClaims.adminRole === "superAdmin" && role !== "superAdmin") {
+    if (await countOtherSuperAdmins(auth, cleanUid) < 1) {
+      throw new Error("Cannot demote the last Superadmin account.");
+    }
   }
 
   if (!confirm) {
@@ -126,24 +162,29 @@ export async function grantAdminClaimSafely({
       ok: true,
       dryRun: true,
       alreadyAdmin: false,
+      role,
       projectId,
       uid: cleanUid,
       claimKeys: Object.keys(nextClaims),
       message:
-        "Dry run only: verified project & organizer eligibility. Re-run with --confirm to assign admin: true."
+        `Dry run only: verified project & organizer eligibility for ${role}. Re-run with --confirm to apply the role.`
     };
   }
 
   await auth.setCustomUserClaims(cleanUid, nextClaims);
+  if (isRoleChange && typeof auth.revokeRefreshTokens === "function") {
+    await auth.revokeRefreshTokens(cleanUid);
+  }
 
   return {
     ok: true,
     dryRun: false,
     alreadyAdmin: false,
+    role,
     projectId,
     uid: cleanUid,
     claimKeys: Object.keys(nextClaims),
-    message: `Assigned admin: true safely to organizer UID ${cleanUid} on ${projectId}.`
+    message: `Assigned ${role} safely to organizer UID ${cleanUid} on ${projectId}.`
   };
 }
 
@@ -194,7 +235,14 @@ export async function revokeAdminClaimSafely({
 
   const nextClaims = { ...existingClaims };
   delete nextClaims.admin;
+  delete nextClaims.adminRole;
   const payload = Object.keys(nextClaims).length > 0 ? nextClaims : null;
+
+  if (existingClaims.adminRole === "superAdmin") {
+    if (await countOtherSuperAdmins(auth, cleanUid) < 1) {
+      throw new Error("Cannot revoke the last Superadmin account.");
+    }
+  }
 
   if (!confirm) {
     return {
@@ -227,7 +275,7 @@ export async function revokeAdminClaimSafely({
 }
 
 async function runCli() {
-  const { uid, confirm, revoke } = parseAdminCliArgs(process.argv.slice(2));
+  const { uid, confirm, revoke, role } = parseAdminCliArgs(process.argv.slice(2));
   const cfg = readFirebaseAdminConfig(process.env);
   if (!cfg.configured) {
     throw new Error(
@@ -238,7 +286,7 @@ async function runCli() {
   const { auth, db, projectId } = getFirebaseAdminServices(process.env);
   const result = revoke
     ? await revokeAdminClaimSafely({ projectId, uid, confirm, auth })
-    : await grantAdminClaimSafely({ projectId, uid, confirm, auth, db });
+    : await grantAdminClaimSafely({ projectId, uid, role, confirm, auth, db });
 
   // Never log secrets, private keys, service account JSON, or student data
   console.log(JSON.stringify(result, null, 2));
