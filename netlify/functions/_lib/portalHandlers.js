@@ -440,12 +440,19 @@ function createNetlifyPortalHandlers({
     const cfg = snap.exists
       ? snap.data()
       : { registrationOpen: true, maxTeamsCap: DEFAULT_MAX_TEAMS_CAP, totalTeams: 0, pauseReason: "" };
+    const currentTime = now();
 
     if (cfg.registrationOpen === false) {
       throw new PortalError(
         "unavailable",
         cfg.pauseReason || "Registrations are temporarily paused. Please check back shortly."
       );
+    }
+    if (Number(cfg.registrationOpensAtMs || 0) > currentTime) {
+      throw new PortalError("unavailable", "Registration has not opened yet.");
+    }
+    if (Number(cfg.registrationClosesAtMs || 0) > 0 && currentTime >= Number(cfg.registrationClosesAtMs)) {
+      throw new PortalError("unavailable", "The registration deadline has passed.");
     }
 
     const totalTeams = Number(cfg.totalTeams || 0);
@@ -471,13 +478,34 @@ function createNetlifyPortalHandlers({
     const cfg = statusSnap.exists ? statusSnap.data() : {};
     const totalTeams = Number(cfg.totalTeams || 0);
     const maxTeamsCap = Number(cfg.maxTeamsCap || DEFAULT_MAX_TEAMS_CAP);
-    const registrationOpen = cfg.registrationOpen !== false && totalTeams < maxTeamsCap;
+    const currentTime = now();
+    const beforeOpening = Number(cfg.registrationOpensAtMs || 0) > currentTime;
+    const afterDeadline = Number(cfg.registrationClosesAtMs || 0) > 0 &&
+      currentTime >= Number(cfg.registrationClosesAtMs);
+    const registrationOpen =
+      cfg.registrationOpen !== false &&
+      totalTeams < maxTeamsCap &&
+      !beforeOpening &&
+      !afterDeadline;
+    const baseAmountPaise = Number(cfg.registrationFeePaise || razorpayConfig?.baseAmountPaise || 500000);
+    const gatewayFeePaise = Math.round(baseAmountPaise * 0.02);
+    const gstPaise = Math.round(gatewayFeePaise * 0.18);
     return {
       ok: true,
       registrationOpen,
       totalTeams,
       maxTeamsCap,
-      pauseReason: cfg.pauseReason || ""
+      pauseReason: cfg.pauseReason || "",
+      registrationOpensAtIso: cfg.registrationOpensAtIso || "",
+      registrationClosesAtIso: cfg.registrationClosesAtIso || "",
+      competitionTitle: cfg.competitionTitle || "Vishawayantar - IRC 2026",
+      competitionDescription: cfg.competitionDescription || "",
+      competitionStartsAtIso: cfg.competitionStartsAtIso || "",
+      competitionEndsAtIso: cfg.competitionEndsAtIso || "",
+      registrationFeePaise: baseAmountPaise,
+      gatewayFeePaise,
+      gstPaise,
+      chargeAmountPaise: baseAmountPaise + gatewayFeePaise + gstPaise
     };
   }
 
@@ -500,10 +528,95 @@ function createNetlifyPortalHandlers({
         updatedAtMs: now(),
         updatedAt: FieldValue.serverTimestamp()
       };
-      tx.set(statusRef, next);
+      tx.set(statusRef, { ...cur, ...next });
       return next;
     });
     return { ok: true, ...result };
+  }
+
+  function parseAdminDate(value, label) {
+    const clean = cleanString(value, 40);
+    if (!clean) return { iso: "", ms: 0 };
+    const parsedMs = Date.parse(clean);
+    if (!Number.isFinite(parsedMs)) {
+      throw new PortalError("invalid-argument", `${label} must be a valid date and time.`);
+    }
+    return { iso: new Date(parsedMs).toISOString(), ms: parsedMs };
+  }
+
+  async function updateAdminSettings(data = {}, contextAuth) {
+    assertAdminAuthorized(contextAuth);
+    const opens = parseAdminDate(data.registrationOpensAtIso, "Registration opening time");
+    const closes = parseAdminDate(data.registrationClosesAtIso, "Registration deadline");
+    const competitionStarts = parseAdminDate(data.competitionStartsAtIso, "Competition start time");
+    const competitionEnds = parseAdminDate(data.competitionEndsAtIso, "Competition end time");
+    if (opens.ms && closes.ms && closes.ms <= opens.ms) {
+      throw new PortalError("invalid-argument", "Registration deadline must be after registration opening.");
+    }
+    if (competitionStarts.ms && competitionEnds.ms && competitionEnds.ms <= competitionStarts.ms) {
+      throw new PortalError("invalid-argument", "Competition end time must be after its start.");
+    }
+
+    const feeRupees = Number(data.registrationFeeRupees);
+    if (!Number.isFinite(feeRupees) || feeRupees < 1 || feeRupees > 1000000) {
+      throw new PortalError("invalid-argument", "Registration fee must be between ₹1 and ₹10,00,000.");
+    }
+    const maxTeamsCap = Number(data.maxTeamsCap);
+    if (!Number.isSafeInteger(maxTeamsCap) || maxTeamsCap < 1 || maxTeamsCap > 1000000) {
+      throw new PortalError("invalid-argument", "Team capacity must be between 1 and 1,000,000.");
+    }
+    if (typeof data.registrationOpen !== "boolean") {
+      throw new PortalError("invalid-argument", "Registration status must be provided.");
+    }
+
+    const settings = {
+      registrationOpen: data.registrationOpen,
+      pauseReason: cleanString(data.pauseReason, 240),
+      maxTeamsCap,
+      registrationOpensAtIso: opens.iso,
+      registrationOpensAtMs: opens.ms,
+      registrationClosesAtIso: closes.iso,
+      registrationClosesAtMs: closes.ms,
+      competitionTitle: cleanString(data.competitionTitle, 120),
+      competitionDescription: cleanString(data.competitionDescription, 2000),
+      competitionStartsAtIso: competitionStarts.iso,
+      competitionEndsAtIso: competitionEnds.iso,
+      registrationFeePaise: Math.round(feeRupees * 100),
+      updatedByUid: contextAuth.uid,
+      updatedAtMs: now(),
+      updatedAt: FieldValue.serverTimestamp()
+    };
+    if (!settings.competitionTitle) {
+      throw new PortalError("invalid-argument", "Competition title is required.");
+    }
+
+    const statusRef = db.collection("systemConfig").doc("portalStatus");
+    await db.runTransaction(async (tx) => {
+      const statusSnap = await tx.get(statusRef);
+      const current = statusSnap.exists ? statusSnap.data() : {};
+      tx.set(statusRef, { ...current, ...settings });
+    });
+    await recordAdminAudit(contextAuth, "settings.updated", "portalStatus", {
+      registrationOpen: settings.registrationOpen,
+      maxTeamsCap: settings.maxTeamsCap,
+      registrationFeePaise: settings.registrationFeePaise,
+      competitionTitle: settings.competitionTitle
+    });
+    return { ok: true, settings: { ...settings, updatedAt: undefined } };
+  }
+
+  async function getAdminSettings(contextAuth) {
+    assertAdminAuthorized(contextAuth);
+    const [status, settingsSnap] = await Promise.all([
+      getPortalStatus(),
+      db.collection("systemConfig").doc("portalStatus").get()
+    ]);
+    const settings = settingsSnap.exists ? settingsSnap.data() : {};
+    return {
+      ...status,
+      effectiveRegistrationOpen: status.registrationOpen,
+      registrationOpen: settings.registrationOpen !== false
+    };
   }
 
   async function prepareTeamRegistration(data) {
@@ -1417,6 +1530,23 @@ function createNetlifyPortalHandlers({
       }
     }
 
+    async function getEffectiveRazorpayConfig() {
+      const configSnap = await db.collection("systemConfig").doc("portalStatus").get();
+      const settings = configSnap.exists ? configSnap.data() : {};
+      const baseAmountPaise = Number(
+        settings.registrationFeePaise || razorpayConfig.baseAmountPaise
+      );
+      const gatewayFeePaise = Math.round(baseAmountPaise * 0.02);
+      const gstPaise = Math.round(gatewayFeePaise * 0.18);
+      return {
+        ...razorpayConfig,
+        baseAmountPaise,
+        gatewayFeePaise,
+        gstPaise,
+        chargeAmountPaise: baseAmountPaise + gatewayFeePaise + gstPaise
+      };
+    }
+
     async function getPaymentEligibleTeam(contextAuth) {
       if (!contextAuth?.uid) {
         throw new PortalError("unauthenticated", "Authentication required for payment.");
@@ -1445,20 +1575,21 @@ function createNetlifyPortalHandlers({
   async function createRazorpayPaymentOrder(data, contextAuth) {
       assertRazorpayConfigured();
       const { teamRef, team } = await getPaymentEligibleTeam(contextAuth);
+      const paymentConfig = await getEffectiveRazorpayConfig();
 
       if (team.paymentOrderId) {
         const existingOrderSnap = await db.collection("paymentOrders").doc(team.paymentOrderId).get();
         const existingOrder = existingOrderSnap.exists ? existingOrderSnap.data() : null;
         if (
           existingOrder?.status === "created" &&
-          Number(existingOrder.amountPaise) === razorpayConfig.chargeAmountPaise
+          Number(existingOrder.amountPaise) === paymentConfig.chargeAmountPaise
         ) {
           return {
             ok: true,
             orderId: existingOrder.orderId,
             amountPaise: existingOrder.amountPaise,
             currency: existingOrder.currency,
-            testMode: razorpayConfig.testMode,
+            testMode: paymentConfig.testMode,
             keyId: razorpayConfig.keyId,
             registrationId: team.registrationId
           };
@@ -1475,17 +1606,16 @@ function createNetlifyPortalHandlers({
           "Content-Type": "application/json"
         },
         body: JSON.stringify({
-          amount: razorpayConfig.chargeAmountPaise,
-          currency: razorpayConfig.currency,
-          testMode: razorpayConfig.testMode,
+          amount: paymentConfig.chargeAmountPaise,
+          currency: paymentConfig.currency,
           receipt,
           notes: {
             registrationId: team.registrationId,
             teamName: team.teamName,
             uid: contextAuth.uid,
-            baseAmountPaise: razorpayConfig.baseAmountPaise,
-            gatewayFeePaise: razorpayConfig.gatewayFeePaise,
-            gstPaise: razorpayConfig.gstPaise
+            baseAmountPaise: paymentConfig.baseAmountPaise,
+            gatewayFeePaise: paymentConfig.gatewayFeePaise,
+            gstPaise: paymentConfig.gstPaise
           }
         })
       });
@@ -1493,8 +1623,8 @@ function createNetlifyPortalHandlers({
       if (
         !response.ok ||
         !order?.id ||
-        Number(order.amount) !== razorpayConfig.chargeAmountPaise ||
-        order.currency !== razorpayConfig.currency
+        Number(order.amount) !== paymentConfig.chargeAmountPaise ||
+        order.currency !== paymentConfig.currency
       ) {
         throw new PortalError(
           "unavailable",
@@ -1510,11 +1640,11 @@ function createNetlifyPortalHandlers({
           uid: contextAuth.uid,
           ownerUid: contextAuth.uid,
           registrationId: team.registrationId,
-          amountPaise: razorpayConfig.chargeAmountPaise,
-          baseAmountPaise: razorpayConfig.baseAmountPaise,
-          gatewayFeePaise: razorpayConfig.gatewayFeePaise,
-          gstPaise: razorpayConfig.gstPaise,
-          currency: razorpayConfig.currency,
+          amountPaise: paymentConfig.chargeAmountPaise,
+          baseAmountPaise: paymentConfig.baseAmountPaise,
+          gatewayFeePaise: paymentConfig.gatewayFeePaise,
+          gstPaise: paymentConfig.gstPaise,
+          currency: paymentConfig.currency,
           status: "created",
           createdAtIso,
           createdAt: FieldValue.serverTimestamp()
@@ -1522,8 +1652,8 @@ function createNetlifyPortalHandlers({
         tx.update(teamRef, {
           paymentOrderId: order.id,
           paymentStatus: "Pending",
-          paymentAmount: razorpayConfig.chargeAmountPaise / 100,
-          paymentCurrency: razorpayConfig.currency,
+          paymentAmount: paymentConfig.chargeAmountPaise / 100,
+          paymentCurrency: paymentConfig.currency,
           updatedAt: FieldValue.serverTimestamp()
         });
       });
@@ -1531,9 +1661,10 @@ function createNetlifyPortalHandlers({
       return {
         ok: true,
         orderId: order.id,
-        amountPaise: razorpayConfig.chargeAmountPaise,
-        currency: razorpayConfig.currency,
-        keyId: razorpayConfig.keyId,
+        amountPaise: paymentConfig.chargeAmountPaise,
+        currency: paymentConfig.currency,
+        testMode: paymentConfig.testMode,
+        keyId: paymentConfig.keyId,
         registrationId: team.registrationId
       };
     }
@@ -1574,6 +1705,10 @@ function createNetlifyPortalHandlers({
       if (order.uid !== contextAuth.uid || order.registrationId !== team.registrationId) {
         throw new PortalError("permission-denied", "Payment order ownership mismatch.");
       }
+      const expectedAmountPaise = Number(order.amountPaise);
+      if (!Number.isSafeInteger(expectedAmountPaise) || expectedAmountPaise < 1) {
+        throw new PortalError("failed-precondition", "Payment order amount is invalid.");
+      }
 
       const paymentResponse = await fetchImpl(
         `https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}`,
@@ -1590,8 +1725,8 @@ function createNetlifyPortalHandlers({
         !paymentResponse.ok ||
         payment.order_id !== orderId ||
         payment.status !== "captured" ||
-        Number(payment.amount) !== razorpayConfig.chargeAmountPaise ||
-        payment.currency !== razorpayConfig.currency
+        Number(payment.amount) !== expectedAmountPaise ||
+        payment.currency !== order.currency
       ) {
         throw new PortalError(
           "failed-precondition",
@@ -1616,11 +1751,11 @@ function createNetlifyPortalHandlers({
           transactionReferenceId: paymentId,
           orderId,
           status: "Paid",
-          amount: razorpayConfig.chargeAmountPaise / 100,
-          baseAmount: razorpayConfig.baseAmountPaise / 100,
-          gatewayFee: razorpayConfig.gatewayFeePaise / 100,
-          gst: razorpayConfig.gstPaise / 100,
-          currency: razorpayConfig.currency,
+          amount: expectedAmountPaise / 100,
+          baseAmount: Number(order.baseAmountPaise || expectedAmountPaise) / 100,
+          gatewayFee: Number(order.gatewayFeePaise || 0) / 100,
+          gst: Number(order.gstPaise || 0) / 100,
+          currency: order.currency,
           method: payment.method || "",
           email: payment.email || "",
           createdAtIso: paidAtIso,
@@ -1629,8 +1764,8 @@ function createNetlifyPortalHandlers({
         });
         tx.update(teamRef, {
           paymentStatus: "Paid",
-          paymentAmount: razorpayConfig.chargeAmountPaise / 100,
-          paymentCurrency: razorpayConfig.currency,
+          paymentAmount: expectedAmountPaise / 100,
+          paymentCurrency: order.currency,
           transactionReferenceId: paymentId,
           paymentDate: paidAtIso,
           paymentHistory: [
@@ -1657,8 +1792,8 @@ function createNetlifyPortalHandlers({
         paymentId,
         orderId,
         passUnlocked: true,
-        amountPaise: razorpayConfig.chargeAmountPaise,
-        currency: razorpayConfig.currency
+        amountPaise: expectedAmountPaise,
+        currency: order.currency
       };
     }
 
@@ -1735,8 +1870,7 @@ function createNetlifyPortalHandlers({
       if (!teamUid || !paymentId) {
         throw new PortalError("invalid-argument", "Team UID and payment ID are required.");
       }
-      if (!Number.isInteger(amountPaise) || amountPaise < 0 ||
-          amountPaise > razorpayConfig.chargeAmountPaise) {
+      if (!Number.isSafeInteger(amountPaise) || amountPaise < 0) {
         throw new PortalError("invalid-argument", "Invalid refund amount.");
       }
 
@@ -1751,6 +1885,13 @@ function createNetlifyPortalHandlers({
       }
       if (String(team.paymentStatus || "").toLowerCase() !== "paid") {
         throw new PortalError("failed-precondition", "Only paid registrations can be refunded.");
+      }
+      const paidAmountPaise = Math.round(Number(team.paymentAmount || 0) * 100);
+      if (!Number.isSafeInteger(paidAmountPaise) || paidAmountPaise < 1) {
+        throw new PortalError("failed-precondition", "The recorded payment amount is invalid.");
+      }
+      if (amountPaise && amountPaise !== paidAmountPaise) {
+        throw new PortalError("invalid-argument", "Only a full payment refund is currently supported.");
       }
 
       const refundBody = {
@@ -1788,14 +1929,14 @@ function createNetlifyPortalHandlers({
         tx.set(paymentRef, {
           status: "Refunded",
           refundId: refund.id,
-          refundAmount: Number(refund.amount || amountPaise || razorpayConfig.chargeAmountPaise) / 100,
+          refundAmount: Number(refund.amount || paidAmountPaise) / 100,
           refundedAtIso,
           updatedAt: FieldValue.serverTimestamp()
         }, { merge: true });
         tx.update(teamRef, {
           paymentStatus: "Refunded",
           refundId: refund.id,
-          refundAmount: Number(refund.amount || amountPaise || razorpayConfig.chargeAmountPaise) / 100,
+          refundAmount: Number(refund.amount || paidAmountPaise) / 100,
           refundedAtIso,
           paymentHistory: [
             ...(Array.isArray(team.paymentHistory) ? team.paymentHistory : []),
@@ -1817,12 +1958,97 @@ function createNetlifyPortalHandlers({
         }
       });
 
+      await recordAdminAudit(contextAuth, "payment.refunded", paymentId, {
+        teamUid,
+        registrationId: team.registrationId,
+        refundId: refund.id,
+        amountPaise: Number(refund.amount || paidAmountPaise)
+      });
+
       return {
         ok: true,
         paymentStatus: "Refunded",
         refundId: refund.id,
         paymentId,
         passUnlocked: false
+      };
+    }
+
+  async function adminReconcileRazorpayPayment(data = {}, contextAuth) {
+      assertAdminAuthorized(contextAuth);
+      assertRazorpayConfigured();
+      const teamUid = cleanString(data.teamUid, 128);
+      if (!teamUid) {
+        throw new PortalError("invalid-argument", "Team UID is required.");
+      }
+      const teamSnap = await db.collection("teams").doc(teamUid).get();
+      if (!teamSnap.exists) {
+        throw new PortalError("not-found", "Team registration record not found.");
+      }
+      const team = teamSnap.data() || {};
+      if (String(team.paymentStatus || "").toLowerCase() === "refunded") {
+        throw new PortalError("failed-precondition", "Refunded payments cannot be reconciled as paid.");
+      }
+      const orderId = cleanString(team.paymentOrderId, 80);
+      if (!orderId) {
+        throw new PortalError("failed-precondition", "No Razorpay order is linked to this registration.");
+      }
+      const orderSnap = await db.collection("paymentOrders").doc(orderId).get();
+      if (!orderSnap.exists) {
+        throw new PortalError("not-found", "Razorpay order record not found.");
+      }
+      const order = orderSnap.data() || {};
+      if (order.uid !== teamUid || order.registrationId !== team.registrationId) {
+        throw new PortalError("permission-denied", "Payment order ownership mismatch.");
+      }
+
+      const response = await fetchImpl(
+        `https://api.razorpay.com/v1/orders/${encodeURIComponent(orderId)}/payments`,
+        {
+          headers: {
+            Authorization: `Basic ${Buffer.from(
+              `${razorpayConfig.keyId}:${razorpayConfig.keySecret}`
+            ).toString("base64")}`
+          }
+        }
+      );
+      const paymentList = await response.json().catch(() => ({}));
+      if (!response.ok || !Array.isArray(paymentList.items)) {
+        throw new PortalError("unavailable", "Unable to retrieve Razorpay order payments.");
+      }
+      const payment = paymentList.items.find((item) =>
+        item.order_id === orderId &&
+        item.status === "captured" &&
+        Number(item.amount) === Number(order.amountPaise) &&
+        item.currency === order.currency
+      );
+      if (!payment) {
+        return {
+          ok: true,
+          reconciled: false,
+          paymentStatus: team.paymentStatus || "Pending",
+          message: "Razorpay has no matching captured payment; registration status was not changed."
+        };
+      }
+
+      const signature = crypto
+        .createHmac("sha256", razorpayConfig.keySecret)
+        .update(`${orderId}|${payment.id}`)
+        .digest("hex");
+      const result = await verifyRazorpayPayment({
+        orderId,
+        paymentId: payment.id,
+        signature
+      }, { uid: teamUid });
+      await recordAdminAudit(contextAuth, "payment.reconciled", payment.id, {
+        teamUid,
+        registrationId: team.registrationId,
+        orderId
+      });
+      return {
+        ...result,
+        reconciled: true,
+        message: "Captured Razorpay payment confirmed and entry pass unlocked."
       };
     }
 
@@ -2274,6 +2500,126 @@ function createNetlifyPortalHandlers({
     }
   }
 
+  async function recordAdminAudit(contextAuth, action, targetId, details = {}) {
+    const auditId = crypto.randomUUID();
+    const auditRef = db.collection("adminAuditLogs").doc(auditId);
+    await auditRef.set({
+      actorUid: contextAuth.uid,
+      actorEmail: cleanString(contextAuth.email, 160),
+      action: cleanString(action, 80),
+      targetId: cleanString(targetId, 160),
+      details,
+      createdAtMs: now(),
+      createdAt: FieldValue.serverTimestamp()
+    });
+  }
+
+  async function listAdminAuditLogs(contextAuth, queryData = {}) {
+    assertAdminAuthorized(contextAuth);
+    const requestedLimit = Number(queryData.limit || 100);
+    const limit = Number.isSafeInteger(requestedLimit)
+      ? Math.min(Math.max(requestedLimit, 1), 200)
+      : 100;
+    const snapshot = await db
+      .collection("adminAuditLogs")
+      .orderBy("createdAtMs", "desc")
+      .limit(limit)
+      .get();
+    const events = (snapshot.docs || []).map((doc) => ({
+      id: doc.id,
+      ...(doc.data() || {})
+    }));
+    return { ok: true, events };
+  }
+
+  async function listAdminUsers(contextAuth) {
+    assertAdminAuthorized(contextAuth);
+    if (typeof auth.listUsers !== "function") {
+      throw new PortalError("unavailable", "Admin account listing is unavailable.");
+    }
+
+    const admins = [];
+    let pageToken;
+    do {
+      const page = await auth.listUsers(1000, pageToken);
+      for (const user of page.users || []) {
+        if (user.customClaims?.admin === true) {
+          admins.push({
+            uid: user.uid,
+            email: user.email || "",
+            displayName: user.displayName || "",
+            disabled: Boolean(user.disabled),
+            createdAt: user.metadata?.creationTime || ""
+          });
+        }
+      }
+      pageToken = page.pageToken;
+    } while (pageToken);
+    admins.sort((a, b) => a.email.localeCompare(b.email));
+    return { ok: true, admins };
+  }
+
+  async function setAdminUserAccess(data = {}, contextAuth) {
+    assertAdminAuthorized(contextAuth);
+    const action = cleanString(data.action, 20).toLowerCase();
+    if (action !== "grant" && action !== "revoke") {
+      throw new PortalError("invalid-argument", "Choose grant or revoke admin access.");
+    }
+
+    let user;
+    const uid = cleanString(data.uid, 128);
+    const email = cleanString(data.email, 160).toLowerCase();
+    if (uid) {
+      try {
+        user = await auth.getUser(uid);
+      } catch {
+        throw new PortalError("not-found", "Firebase account not found.");
+      }
+    } else if (action === "grant" && isValidEmail(email)) {
+      try {
+        user = await auth.getUserByEmail(email);
+      } catch {
+        throw new PortalError("not-found", "Create the Firebase account before granting admin access.");
+      }
+    } else {
+      throw new PortalError("invalid-argument", "Provide a valid account email or UID.");
+    }
+
+    const wasAdmin = user.customClaims?.admin === true;
+    if (action === "grant" && wasAdmin) {
+      return { ok: true, changed: false, message: "This account already has admin access." };
+    }
+    if (action === "revoke" && !wasAdmin) {
+      return { ok: true, changed: false, message: "This account does not have admin access." };
+    }
+    if (action === "revoke") {
+      if (user.uid === contextAuth.uid) {
+        throw new PortalError("failed-precondition", "Ask another administrator to revoke your own access.");
+      }
+      const currentAdmins = await listAdminUsers(contextAuth);
+      if (currentAdmins.admins.length <= 1) {
+        throw new PortalError("failed-precondition", "Cannot revoke the last administrator account.");
+      }
+    }
+
+    const nextClaims = { ...(user.customClaims || {}) };
+    if (action === "grant") nextClaims.admin = true;
+    else delete nextClaims.admin;
+    await auth.setCustomUserClaims(user.uid, nextClaims);
+    if (typeof auth.revokeRefreshTokens === "function") {
+      await auth.revokeRefreshTokens(user.uid);
+    }
+    await recordAdminAudit(contextAuth, `admin.${action}`, user.uid, {
+      targetEmail: user.email || "",
+      targetDisplayName: user.displayName || ""
+    });
+    return {
+      ok: true,
+      changed: true,
+      message: action === "grant" ? "Admin access granted." : "Admin access revoked."
+    };
+  }
+
   function sanitizeCsvCell(value) {
     const raw = String(value ?? "");
     // Guard against spreadsheet formula injection (=, +, -, @, leading tab/CR + formula chars)
@@ -2407,6 +2753,10 @@ function createNetlifyPortalHandlers({
       paymentDate: raw.paymentDate || null,
       paymentOrderId: raw.paymentOrderId || null,
       transactionReferenceId: raw.transactionReferenceId || null,
+      refundId: raw.refundId || null,
+      refundAmount: raw.refundAmount ?? null,
+      refundedAtIso: raw.refundedAtIso || null,
+      paymentFailureReason: raw.paymentFailureReason || "",
       paymentHistory: Array.isArray(raw.paymentHistory) ? raw.paymentHistory : [],
       createdAtIso: raw.createdAtIso || raw.submittedAt || "",
       lastLoginAtIso:
@@ -2513,6 +2863,9 @@ function createNetlifyPortalHandlers({
       paymentPendingCount: 0,
       paymentPaidCount: 0,
       paymentFailedCount: 0,
+      paymentRefundedCount: 0,
+      totalPaymentAmount: 0,
+      totalRefundAmount: 0,
       emailSentCount: 0,
       emailPendingCount: 0,
       emailFailedCount: 0,
@@ -2543,8 +2896,16 @@ function createNetlifyPortalHandlers({
       else summary.pendingRegistrationsCount += 1;
 
       const payLower = String(team.paymentStatus || "Pending").toLowerCase();
-      if (payLower === "paid") summary.paymentPaidCount += 1;
+      if (payLower === "paid") {
+        summary.paymentPaidCount += 1;
+        summary.totalPaymentAmount += Number(team.paymentAmount || 0);
+      }
       else if (payLower === "failed") summary.paymentFailedCount += 1;
+      else if (payLower === "refunded") {
+        summary.paymentRefundedCount += 1;
+        summary.totalPaymentAmount += Number(team.paymentAmount || 0);
+        summary.totalRefundAmount += Number(team.refundAmount || team.paymentAmount || 0);
+      }
       else summary.paymentPendingCount += 1;
 
       const emailLower = String(team.emailStatus || "not_queued").toLowerCase();
@@ -3019,6 +3380,11 @@ function createNetlifyPortalHandlers({
     const latest = latestSnap.exists ? latestSnap.data() : {};
     const finalStatus = latest?.status || "pending";
 
+    await recordAdminAudit(contextAuth, "email.confirmation.retry", regIdNorm, {
+      status: finalStatus,
+      sent: drainRes.sent > 0
+    });
+
     return {
       ok: true,
       registrationId: regIdNorm,
@@ -3053,13 +3419,18 @@ function createNetlifyPortalHandlers({
     if (!uid) {
       throw new PortalError("invalid-argument", "Manual registration UID is required.");
     }
-    return await finalizeTeamRegistration(
+    const result = await finalizeTeamRegistration(
       {
         attemptId: data?.attemptId,
         uploadedFiles: data?.uploadedFiles
       },
       { uid }
     );
+    await recordAdminAudit(contextAuth, "registration.manual.created", result.registrationId || uid, {
+      teamUid: uid,
+      registrationId: result.registrationId || ""
+    });
+    return result;
   }
 
   async function adminRollbackManualRegistration(data = {}, contextAuth) {
@@ -3068,7 +3439,9 @@ function createNetlifyPortalHandlers({
     if (!uid) {
       throw new PortalError("invalid-argument", "Manual registration UID is required.");
     }
-    return await rollbackRegistration({ attemptId: data?.attemptId }, { uid });
+    const result = await rollbackRegistration({ attemptId: data?.attemptId }, { uid });
+    await recordAdminAudit(contextAuth, "registration.manual.rolled_back", uid, { teamUid: uid });
+    return result;
   }
 
   async function getStudentAsset(queryData, contextAuth) {
@@ -3175,6 +3548,8 @@ function createNetlifyPortalHandlers({
   return {
     getPortalStatus,
     setPortalStatus,
+    getAdminSettings,
+    updateAdminSettings,
     checkTeamNameAvailability,
     prepareTeamRegistration,
     finalizeTeamRegistration,
@@ -3183,6 +3558,7 @@ function createNetlifyPortalHandlers({
     verifyRazorpayPayment,
     markRazorpayPaymentFailed,
     adminRefundRazorpayPayment,
+    adminReconcileRazorpayPayment,
     cleanupStaleDrafts,
     drainEmailQueue,
     teamLogin,
@@ -3191,6 +3567,9 @@ function createNetlifyPortalHandlers({
     verifyPasswordResetOtp,
     completePasswordResetWithOtp,
     listAdminRegistrations,
+    listAdminUsers,
+    setAdminUserAccess,
+    listAdminAuditLogs,
     exportAdminRegistrationsCsv,
     exportAdminRegistrationsXlsx,
     adminRetryConfirmationEmail,

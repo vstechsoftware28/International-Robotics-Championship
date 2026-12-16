@@ -88,6 +88,33 @@ function createMockFirestore() {
               return { empty: matched.length === 0, docs: matched };
             }
           };
+        },
+        orderBy(field, direction = "asc") {
+          let lim = Infinity;
+          return {
+            limit(n) {
+              lim = n;
+              return this;
+            },
+            async get() {
+              const entries = Array.from(ensureCollection(colName).entries())
+                .sort((a, b) => {
+                  const delta = Number(a[1]?.[field] || 0) - Number(b[1]?.[field] || 0);
+                  return direction === "desc" ? -delta : delta;
+                })
+                .slice(0, lim);
+              return {
+                docs: entries.map(([id, data]) => makeSnap(id, data))
+              };
+            }
+          };
+        },
+        async get() {
+          const docs = [];
+          for (const [id, data] of ensureCollection(colName).entries()) {
+            docs.push(makeSnap(id, data));
+          }
+          return { empty: docs.length === 0, docs };
         }
       };
     },
@@ -127,6 +154,19 @@ function createMockAuth() {
       }
       return structuredClone(byUid.get(uid));
     },
+    async getUser(uid) {
+      const user = byUid.get(uid);
+      if (!user) {
+        const err = new Error("User not found");
+        err.code = "auth/user-not-found";
+        throw err;
+      }
+      return structuredClone(user);
+    },
+    async listUsers(maxResults = 1000) {
+      return { users: Array.from(byUid.values()).slice(0, maxResults).map((user) => structuredClone(user)) };
+    },
+    async revokeRefreshTokens() {},
     async createUser({ email, password, displayName, emailVerified }) {
       const uid = `nf-uid-${seq++}`;
       const rec = {
@@ -334,6 +374,31 @@ test("Netlify Backend Full Flow: Grade IDs, Cloudinary authenticated uploads & r
       return { sent: true, id: `email_${sentEmails.length}` };
     },
     now: () => clockMs
+  });
+
+  await db.collection("systemConfig").doc("portalStatus").set({
+    registrationOpen: true,
+    registrationClosesAtMs: clockMs - 1,
+    maxTeamsCap: 1000,
+    totalTeams: 0
+  });
+  await assert.rejects(
+    () => handlers.prepareTeamRegistration({
+      schoolName: "Deadline School",
+      schoolBoardSelection: "CBSE",
+      schoolBoard: "CBSE",
+      teamLoginEmail: "deadline@school.test",
+      password: "DeadlinePassword#1",
+      confirmPassword: "DeadlinePassword#1",
+      teamName: "Deadline Team",
+      students: [makeStudent("Deadline Student", "deadline-student@school.test", "+91 9800000000")]
+    }),
+    (err) => err instanceof PortalError && /deadline has passed/i.test(err.message)
+  );
+  await db.collection("systemConfig").doc("portalStatus").set({
+    registrationOpen: true,
+    maxTeamsCap: 1000,
+    totalTeams: 0
   });
 
   // 1. Rollback test: prepare Team R -> fail finalize (missing upload) -> rollback cleans Auth & partial Cloudinary upload
@@ -731,6 +796,178 @@ test("Razorpay payment verifies captured payment and unlocks the entry pass only
     token: verificationToken
   });
   assert.equal(passCheck.valid, true);
+});
+
+test("Admin settings, single-role access management, and audit history are protected and persistent", async () => {
+  const db = createMockFirestore();
+  const auth = createMockAuth();
+  const owner = await auth.createUser({ email: "owner@irc.test", displayName: "Owner" });
+  const newAdmin = await auth.createUser({ email: "admin@irc.test", displayName: "Organizer" });
+  await auth.setCustomUserClaims(owner.uid, { admin: true });
+
+  await db.collection("systemConfig").doc("portalStatus").set({
+    totalTeams: 12,
+    maxTeamsCap: 1000,
+    registrationOpen: true
+  });
+
+  const handlers = createNetlifyPortalHandlers({
+    db,
+    auth,
+    FieldValue: { serverTimestamp: () => "server-time" },
+    cloudinary: {},
+    cloudinaryConfig: { configured: false },
+    sendEmail: async () => ({ sent: false }),
+    brevoConfig: { configured: false },
+    razorpayConfig: { configured: false, baseAmountPaise: 500000 },
+    now: () => Date.parse("2026-12-15T00:00:00.000Z")
+  });
+  const adminAuth = { uid: owner.uid, email: owner.email, admin: true };
+
+  const updated = await handlers.updateAdminSettings({
+    registrationOpen: true,
+    pauseReason: "",
+    maxTeamsCap: 1500,
+    registrationOpensAtIso: "2026-12-16T10:00:00.000Z",
+    registrationClosesAtIso: "2027-01-01T10:00:00.000Z",
+    registrationFeeRupees: 6400,
+    competitionTitle: "Vishawayantar IRC",
+    competitionDescription: "Robotics championship",
+    competitionStartsAtIso: "2027-02-01T10:00:00.000Z",
+    competitionEndsAtIso: "2027-02-02T18:00:00.000Z"
+  }, adminAuth);
+  assert.equal(updated.ok, true);
+  const settings = await handlers.getAdminSettings(adminAuth);
+  assert.equal(settings.totalTeams, 12);
+  assert.equal(settings.maxTeamsCap, 1500);
+  assert.equal(settings.registrationOpen, true, "Scheduled availability remains enabled for editing");
+  assert.equal(settings.effectiveRegistrationOpen, false, "Future opening date keeps signups closed");
+  assert.equal(settings.registrationFeePaise, 640000);
+  assert.equal(settings.chargeAmountPaise, 655104);
+
+  const grant = await handlers.setAdminUserAccess({
+    action: "grant",
+    email: newAdmin.email
+  }, adminAuth);
+  assert.equal(grant.changed, true);
+  assert.equal(auth._getUid(newAdmin.uid).customClaims.admin, true);
+  assert.equal((await handlers.listAdminUsers(adminAuth)).admins.length, 2);
+
+  const revoke = await handlers.setAdminUserAccess({ action: "revoke", uid: newAdmin.uid }, adminAuth);
+  assert.equal(revoke.changed, true);
+  assert.equal(auth._getUid(newAdmin.uid).customClaims.admin, undefined);
+  await assert.rejects(
+    () => handlers.setAdminUserAccess({ action: "revoke", uid: owner.uid }, adminAuth),
+    (err) => err.code === "failed-precondition"
+  );
+  await assert.rejects(
+    () => handlers.listAdminAuditLogs({ uid: "participant", admin: false }),
+    (err) => err.code === "permission-denied"
+  );
+
+  const audit = await handlers.listAdminAuditLogs(adminAuth);
+  assert.deepEqual(
+    audit.events.map((entry) => entry.action).sort(),
+    ["admin.grant", "admin.revoke", "settings.updated"]
+  );
+});
+
+test("Admin payment reconciliation unlocks passes only for Razorpay-confirmed captured payments", async () => {
+  const db = createMockFirestore();
+  const auth = createMockAuth();
+  const admin = await auth.createUser({ email: "admin@irc.test" });
+  await auth.setCustomUserClaims(admin.uid, { admin: true });
+  const teamUid = "uid-reconcile-team";
+  const registrationId = "B10101";
+  const verificationToken = "reconcile-pass-token";
+  db._dump("teams").set(teamUid, {
+    uid: teamUid,
+    ownerUid: teamUid,
+    registrationId,
+    teamName: "Reconcile Team",
+    verificationToken,
+    paymentOrderId: "order_reconcile_test",
+    paymentStatus: "Failed",
+    paymentAmount: 5118,
+    paymentCurrency: "INR"
+  });
+  db._dump("paymentOrders").set("order_reconcile_test", {
+    orderId: "order_reconcile_test",
+    uid: teamUid,
+    registrationId,
+    amountPaise: 511800,
+    baseAmountPaise: 500000,
+    gatewayFeePaise: 10000,
+    gstPaise: 1800,
+    currency: "INR",
+    status: "created"
+  });
+  db._dump("passVerifications").set(verificationToken, {
+    valid: true,
+    registrationId,
+    paymentStatus: "Pending"
+  });
+
+  const handlers = createNetlifyPortalHandlers({
+    db,
+    auth,
+    FieldValue: { serverTimestamp: () => "server-time" },
+    cloudinary: {},
+    cloudinaryConfig: { configured: false },
+    sendEmail: async () => ({ sent: false }),
+    brevoConfig: { configured: false },
+    razorpayConfig: {
+      configured: true,
+      keyId: "rzp_test_key",
+      keySecret: "test-secret",
+      testMode: true,
+      baseAmountPaise: 500000,
+      gatewayFeePaise: 10000,
+      gstPaise: 1800,
+      chargeAmountPaise: 511800,
+      currency: "INR"
+    },
+    fetchImpl: async (url) => {
+      if (url.includes("/orders/")) {
+        return {
+          ok: true,
+          json: async () => ({
+            items: [{
+              id: "pay_reconcile_test",
+              order_id: "order_reconcile_test",
+              amount: 511800,
+              currency: "INR",
+              status: "captured",
+              method: "upi"
+            }]
+          })
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          id: "pay_reconcile_test",
+          order_id: "order_reconcile_test",
+          amount: 511800,
+          currency: "INR",
+          status: "captured",
+          method: "upi"
+        })
+      };
+    }
+  });
+
+  const result = await handlers.adminReconcileRazorpayPayment(
+    { teamUid },
+    { uid: admin.uid, admin: true, email: admin.email }
+  );
+  assert.equal(result.reconciled, true);
+  assert.equal(db._dump("teams").get(teamUid).paymentStatus, "Paid");
+  assert.equal(db._dump("passVerifications").get(verificationToken).paymentStatus, "Paid");
+  assert.equal(
+    db._dump("adminAuditLogs").values().next().value.action,
+    "payment.reconciled"
+  );
 });
 
 test("Phase 2 Frontend Migration: removes firebase/storage & firebase/functions, targets /api/*, fixes UI/metadata compatibility", async () => {

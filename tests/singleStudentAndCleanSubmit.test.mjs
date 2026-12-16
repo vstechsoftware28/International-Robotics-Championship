@@ -416,6 +416,10 @@ test("Vercel & Vite /api/[endpoint] dispatcher routes portal endpoints cleanly a
     "finalize-registration",
     "rollback-registration",
     "portal-status",
+    "admin-settings",
+    "admin-users",
+    "admin-audit",
+    "admin-payment-reconcile",
     "team-login",
     "team-dashboard"
   ]) {

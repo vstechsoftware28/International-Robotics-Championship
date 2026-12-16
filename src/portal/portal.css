@@ -1204,6 +1204,12 @@ body.portal-active .portal-modal {
   color: #fca5a5;
 }
 
+.status-badge.is-refunded {
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+}
+
 .digital-entry-pass {
   background:
     radial-gradient(circle at 82% 20%, rgba(0, 240, 255, 0.14), transparent 46%),

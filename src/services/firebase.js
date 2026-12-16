@@ -1128,6 +1128,61 @@ export function createFirebasePortalBackend({
     });
   }
 
+  async function fetchAdminSettings() {
+    const services = ensureFirebaseServices();
+    const idToken = await requireAdminToken(services);
+    return await callPortalApi("admin-settings", { method: "GET", idToken });
+  }
+
+  async function updateAdminSettings(settings) {
+    const services = ensureFirebaseServices();
+    const idToken = await requireAdminToken(services);
+    return await callPortalApi("admin-settings", {
+      method: "POST",
+      idToken,
+      body: settings
+    });
+  }
+
+  async function fetchAdminUsers() {
+    const services = ensureFirebaseServices();
+    const idToken = await requireAdminToken(services);
+    return await callPortalApi("admin-users", { method: "GET", idToken });
+  }
+
+  async function setAdminUserAccess({ action, email = "", uid = "" }) {
+    const services = ensureFirebaseServices();
+    const idToken = await requireAdminToken(services);
+    return await callPortalApi("admin-users", {
+      method: "POST",
+      idToken,
+      body: { action, email, uid }
+    });
+  }
+
+  async function fetchAdminAuditLogs(limit = 100) {
+    const services = ensureFirebaseServices();
+    const idToken = await requireAdminToken(services);
+    return await callPortalApi(`admin-audit?limit=${encodeURIComponent(limit)}`, {
+      method: "GET",
+      idToken
+    });
+  }
+
+  async function reconcileAdminPayment(teamUid) {
+    const services = ensureFirebaseServices();
+    const idToken = await requireAdminToken(services);
+    return await callPortalApi("admin-payment-reconcile", {
+      method: "POST",
+      idToken,
+      body: { teamUid }
+    });
+  }
+
+  async function fetchPublicPortalStatus() {
+    return await callPortalApi("portal-status", { method: "GET" });
+  }
+
   async function authenticateAdmin({ email, password }) {
     const services = ensureFirebaseServices();
     const emailTrimmed = String(email || "").trim();
@@ -1505,6 +1560,13 @@ export function createFirebasePortalBackend({
     signOutParticipant,
     authenticateAdmin,
     fetchAdminRegistrations,
+    fetchAdminSettings,
+    updateAdminSettings,
+    fetchAdminUsers,
+    setAdminUserAccess,
+    fetchAdminAuditLogs,
+    reconcileAdminPayment,
+    fetchPublicPortalStatus,
     downloadAdminRegistrationsCsv,
     downloadAdminRegistrationsXlsx,
     retryAdminConfirmationEmail,

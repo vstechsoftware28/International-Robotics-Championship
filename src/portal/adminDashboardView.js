@@ -61,6 +61,9 @@ function computeLocalAnalytics(teamsList = []) {
     paymentPendingCount: 0,
     paymentPaidCount: 0,
     paymentFailedCount: 0,
+    paymentRefundedCount: 0,
+    totalPaymentAmount: 0,
+    totalRefundAmount: 0,
     emailSentCount: 0,
     emailPendingCount: 0,
     emailFailedCount: 0,
@@ -91,8 +94,16 @@ function computeLocalAnalytics(teamsList = []) {
     else summary.pendingRegistrationsCount += 1;
 
     const payLower = String(team.paymentStatus || "Pending").toLowerCase();
-    if (payLower === "paid") summary.paymentPaidCount += 1;
+    if (payLower === "paid") {
+      summary.paymentPaidCount += 1;
+      summary.totalPaymentAmount += Number(team.paymentAmount || 0);
+    }
     else if (payLower === "failed") summary.paymentFailedCount += 1;
+    else if (payLower === "refunded") {
+      summary.paymentRefundedCount += 1;
+      summary.totalPaymentAmount += Number(team.paymentAmount || 0);
+      summary.totalRefundAmount += Number(team.refundAmount || team.paymentAmount || 0);
+    }
     else summary.paymentPendingCount += 1;
 
     const emailLower = String(team.emailStatus || "not_queued").toLowerCase();
@@ -155,6 +166,16 @@ function renderSummaryCards(summary = {}) {
       label: "Payments (Paid / Pending)",
       value: `${summary.paymentPaidCount ?? 0} / ${summary.paymentPendingCount ?? 0}`,
       accent: "is-blue"
+    },
+    {
+      label: "Refunded Payments",
+      value: summary.paymentRefundedCount ?? 0,
+      accent: (summary.paymentRefundedCount ?? 0) > 0 ? "is-warn" : "is-cyan"
+    },
+    {
+      label: "Net Collections",
+      value: `₹${Math.max(0, Number(summary.totalPaymentAmount || 0) - Number(summary.totalRefundAmount || 0)).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`,
+      accent: "is-cyan"
     },
     {
       label: "Emails (Sent / Queued / Failed)",
@@ -602,9 +623,12 @@ export function initAdminDashboard({ onClose } = {}) {
                 <button type="button" class="admin-nav-item" data-admin-section="registrations">All Registrations</button>
                 <button type="button" class="admin-nav-item" data-admin-section="analytics">Analytics &amp; Charts</button>
                 <button type="button" class="admin-nav-item" data-admin-section="payments">Payment Management</button>
+                <button type="button" class="admin-nav-item" data-admin-section="settings">Competition Settings</button>
                 <button type="button" class="admin-nav-item" data-admin-section="emails">Email Management</button>
                 <button type="button" class="admin-nav-item" data-admin-section="activity">Account Activity</button>
                 <button type="button" class="admin-nav-item" data-admin-section="manual-register">+ Add New Registration</button>
+                <button type="button" class="admin-nav-item" data-admin-section="admins">Admin Access</button>
+                <button type="button" class="admin-nav-item" data-admin-section="audit">Admin Audit Log</button>
                 <button type="button" class="admin-nav-item" data-admin-section="security">Account &amp; Security</button>
               </nav>
             </aside>
@@ -670,6 +694,7 @@ export function initAdminDashboard({ onClose } = {}) {
                         <option value="Pending">Pending</option>
                         <option value="Paid">Paid</option>
                         <option value="Failed">Failed</option>
+                        <option value="Refunded">Refunded</option>
                       </select>
                     </div>
                     <div class="portal-field">
@@ -807,6 +832,7 @@ export function initAdminDashboard({ onClose } = {}) {
                         <option value="Paid">Paid</option>
                         <option value="Pending">Pending</option>
                         <option value="Failed">Failed</option>
+                        <option value="Refunded">Refunded</option>
                       </select>
                     </div>
                   </div>
@@ -823,6 +849,8 @@ export function initAdminDashboard({ onClose } = {}) {
                           <th>Payment Reference</th>
                           <th>Razorpay Order ID</th>
                           <th>Payment Date</th>
+                          <th>Refund ID</th>
+                          <th>Latest Note</th>
                           <th>Action</th>
                         </tr>
                       </thead>
@@ -832,7 +860,72 @@ export function initAdminDashboard({ onClose } = {}) {
                 </div>
               </section>
 
-              <!-- SECTION 5: EMAIL MANAGEMENT -->
+              <!-- SECTION 5: COMPETITION SETTINGS -->
+              <section class="admin-panel-section" data-admin-panel="settings" hidden>
+                <form class="portal-card admin-manual-form" id="admin-settings-form" novalidate>
+                  <div class="portal-section-head">
+                    <div>
+                      <span class="portal-step-code">LIVE PORTAL CONFIGURATION</span>
+                      <h3>Registration &amp; Competition Settings</h3>
+                    </div>
+                    <span class="section-status-pill" id="admin-settings-capacity">Loading settings...</span>
+                  </div>
+                  <div class="admin-filters-grid admin-filters-extended">
+                    <div class="portal-field">
+                      <label for="admin-registration-open">Registration availability</label>
+                      <select id="admin-registration-open" required>
+                        <option value="true">Open</option>
+                        <option value="false">Paused</option>
+                      </select>
+                    </div>
+                    <div class="portal-field">
+                      <label for="admin-pause-reason">Pause reason / public notice</label>
+                      <input id="admin-pause-reason" type="text" maxlength="240" />
+                    </div>
+                    <div class="portal-field">
+                      <label for="admin-max-teams">Maximum teams</label>
+                      <input id="admin-max-teams" type="number" min="1" max="1000000" required />
+                    </div>
+                    <div class="portal-field">
+                      <label for="admin-registration-opens">Registration opens</label>
+                      <input id="admin-registration-opens" type="datetime-local" />
+                    </div>
+                    <div class="portal-field">
+                      <label for="admin-registration-closes">Registration deadline</label>
+                      <input id="admin-registration-closes" type="datetime-local" />
+                    </div>
+                    <div class="portal-field">
+                      <label for="admin-entry-fee">Registration fee (INR)</label>
+                      <input id="admin-entry-fee" type="number" min="1" max="1000000" step="0.01" required />
+                      <small class="field-hint">Gateway charge (2%) and 18% GST on that charge are added during checkout.</small>
+                    </div>
+                    <div class="portal-field">
+                      <label for="admin-competition-title">Competition title</label>
+                      <input id="admin-competition-title" type="text" maxlength="120" required />
+                    </div>
+                    <div class="portal-field">
+                      <label for="admin-competition-starts">Competition starts</label>
+                      <input id="admin-competition-starts" type="datetime-local" />
+                    </div>
+                    <div class="portal-field">
+                      <label for="admin-competition-ends">Competition ends</label>
+                      <input id="admin-competition-ends" type="datetime-local" />
+                    </div>
+                    <div class="portal-field">
+                      <label for="admin-competition-description">Competition description</label>
+                      <textarea id="admin-competition-description" rows="3" maxlength="2000"></textarea>
+                    </div>
+                  </div>
+                  <div class="portal-feedback" id="admin-settings-feedback" role="status" aria-live="polite" hidden></div>
+                  <div class="submit-actions">
+                    <button type="submit" class="button-primary" id="admin-settings-save">
+                      Save Registration &amp; Competition Settings
+                    </button>
+                  </div>
+                </form>
+              </section>
+
+              <!-- SECTION 6: EMAIL MANAGEMENT -->
               <section class="admin-panel-section" data-admin-panel="emails" hidden>
                 <div class="portal-card admin-toolbar-card">
                   <div class="admin-analytics-filter-bar">
@@ -976,7 +1069,68 @@ export function initAdminDashboard({ onClose } = {}) {
                 </form>
               </section>
 
-              <!-- SECTION 7: ADMIN CREDENTIAL MANAGEMENT -->
+              <!-- SECTION 7: ADMIN ACCESS -->
+              <section class="admin-panel-section" data-admin-panel="admins" hidden>
+                <form class="portal-card admin-toolbar-card" id="admin-add-user-form" novalidate>
+                  <div class="portal-section-head">
+                    <div>
+                      <span class="portal-step-code">SINGLE ADMIN ROLE</span>
+                      <h3>Manage Administrator Access</h3>
+                    </div>
+                    <span class="section-status-pill">Existing Firebase account required</span>
+                  </div>
+                  <p class="login-security-note">
+                    Admin access grants full organizer permissions. Add only trusted accounts. Changes invalidate existing refresh tokens; users must sign in again.
+                  </p>
+                  <div class="portal-field-grid">
+                    <div class="portal-field">
+                      <label for="admin-new-user-email">Firebase account email</label>
+                      <input id="admin-new-user-email" type="email" autocomplete="off" required />
+                    </div>
+                    <div class="portal-field">
+                      <label>&nbsp;</label>
+                      <button type="submit" class="button-primary" id="admin-add-user-btn">Grant Admin Access</button>
+                    </div>
+                  </div>
+                  <div class="portal-feedback" id="admin-users-feedback" role="status" aria-live="polite" hidden></div>
+                </form>
+                <div class="portal-card admin-table-card">
+                  <div class="dash-payment-table-wrap">
+                    <table class="dash-payment-table admin-teams-table">
+                      <thead>
+                        <tr><th>Admin Name</th><th>Email</th><th>UID</th><th>Account Status</th><th>Created</th><th>Action</th></tr>
+                      </thead>
+                      <tbody id="admin-users-tbody"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </section>
+
+              <!-- SECTION 8: ADMIN AUDIT -->
+              <section class="admin-panel-section" data-admin-panel="audit" hidden>
+                <div class="portal-card admin-toolbar-card">
+                  <div class="portal-section-head">
+                    <div>
+                      <span class="portal-step-code">ADMIN ACTION HISTORY</span>
+                      <h3>Audit Log</h3>
+                    </div>
+                    <button type="button" class="portal-ghost-btn admin-view-btn" id="admin-audit-refresh">Refresh Log</button>
+                  </div>
+                  <p class="login-security-note">Recent settings changes, access grants/revocations, registration actions, email retries, refunds, and payment reconciliation.</p>
+                </div>
+                <div class="portal-card admin-table-card">
+                  <div class="dash-payment-table-wrap">
+                    <table class="dash-payment-table admin-teams-table">
+                      <thead>
+                        <tr><th>Date</th><th>Admin</th><th>Action</th><th>Target</th><th>Details</th></tr>
+                      </thead>
+                      <tbody id="admin-audit-tbody"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </section>
+
+              <!-- SECTION 9: ADMIN CREDENTIAL MANAGEMENT -->
               <section class="admin-panel-section" data-admin-panel="security" hidden>
                 <div class="portal-card admin-toolbar-card">
                   <div class="portal-section-head">
@@ -1131,6 +1285,8 @@ node --env-file=.env scripts/admin/set-admin-claim.mjs --uid &lt;OLD_UID&gt; --r
   const overviewSchoolBars = root.querySelector("#admin-overview-school-bars");
   const teamsTbody = root.querySelector("#admin-teams-tbody");
   const paymentsTbody = root.querySelector("#admin-payments-tbody");
+  const adminsTbody = root.querySelector("#admin-users-tbody");
+  const auditTbody = root.querySelector("#admin-audit-tbody");
   const emailsTbody = root.querySelector("#admin-emails-tbody");
   const activityTbody = root.querySelector("#admin-activity-tbody");
   const filterMeta = root.querySelector("#admin-filter-meta");
@@ -1147,6 +1303,10 @@ node --env-file=.env scripts/admin/set-admin-claim.mjs --uid &lt;OLD_UID&gt; --r
   const pageSizeSelect = root.querySelector("#admin-page-size");
   const paymentStatusFilter = root.querySelector("#admin-payment-status-filter");
   const emailStatusFilter = root.querySelector("#admin-email-status-filter");
+  const adminSettingsForm = root.querySelector("#admin-settings-form");
+  const adminSettingsFeedback = root.querySelector("#admin-settings-feedback");
+  const adminUsersForm = root.querySelector("#admin-add-user-form");
+  const adminUsersFeedback = root.querySelector("#admin-users-feedback");
 
   const analyticsDateFrom = root.querySelector("#analytics-date-from");
   const analyticsDateTo = root.querySelector("#analytics-date-to");
@@ -1444,14 +1604,20 @@ node --env-file=.env scripts/admin/set-admin-claim.mjs --uid &lt;OLD_UID&gt; --r
     });
 
     if (!rows.length) {
-      paymentsTbody.innerHTML = `<tr><td colspan="8" class="admin-empty-row">No payment records match the selected status.</td></tr>`;
+      paymentsTbody.innerHTML = `<tr><td colspan="10" class="admin-empty-row">No payment records match the selected status.</td></tr>`;
       return;
     }
 
     paymentsTbody.innerHTML = rows
       .map((team) => {
         const status = String(team.paymentStatus || "Pending").toLowerCase();
-        const badge = status === "paid" ? "is-paid" : status === "failed" ? "is-failed" : "unconfirmed";
+        const badge = status === "paid"
+          ? "is-paid"
+          : status === "failed"
+            ? "is-failed"
+            : status === "refunded"
+              ? "is-refunded"
+              : "unconfirmed";
         const amount = team.paymentAmount == null
           ? "—"
           : `${team.paymentCurrency || "INR"} ${Number(team.paymentAmount).toFixed(2)}`;
@@ -1464,17 +1630,109 @@ node --env-file=.env scripts/admin/set-admin-claim.mjs --uid &lt;OLD_UID&gt; --r
             <td class="mono">${escapeHtml(team.transactionReferenceId || "Not Available")}</td>
             <td class="mono">${escapeHtml(team.paymentOrderId || "Not Available")}</td>
             <td class="mono">${escapeHtml(team.paymentDate ? formatDateTime(team.paymentDate) : "Not Available")}</td>
+            <td class="mono">${escapeHtml(team.refundId || "—")}</td>
+            <td>${escapeHtml(team.paymentFailureReason || (team.refundAmount != null ? `Refunded ₹${Number(team.refundAmount).toLocaleString("en-IN")}` : "—"))}</td>
             <td>
-              ${
-                status === "paid" && team.transactionReferenceId
-                  ? `<button type="button" class="portal-ghost-btn admin-view-btn" data-refund-team-uid="${escapeHtml(team.uid)}" data-refund-payment-id="${escapeHtml(team.transactionReferenceId)}">Refund</button>`
-                  : `<span class="admin-muted-text">—</span>`
-              }
+              ${status === "paid" && team.transactionReferenceId
+                ? `<button type="button" class="portal-ghost-btn admin-view-btn" data-refund-team-uid="${escapeHtml(team.uid)}" data-refund-payment-id="${escapeHtml(team.transactionReferenceId)}" data-refund-amount="${escapeHtml(Math.round(Number(team.paymentAmount || 0) * 100))}">Full Refund</button>`
+                : ""}
+              ${status !== "paid" && status !== "refunded" && team.paymentOrderId
+                ? `<button type="button" class="portal-ghost-btn admin-view-btn" data-reconcile-team-uid="${escapeHtml(team.uid)}">Reconcile</button>`
+                : ""}
+              ${status !== "paid" && status !== "refunded" && !team.paymentOrderId
+                ? `<span class="admin-muted-text">No order</span>`
+                : ""}
             </td>
           </tr>
         `;
       })
       .join("");
+  }
+
+  function toDateTimeLocal(value) {
+    if (!value) return "";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "";
+    date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
+    return date.toISOString().slice(0, 16);
+  }
+
+  function dateTimeToIso(value) {
+    return value ? new Date(value).toISOString() : "";
+  }
+
+  async function loadAdminSettings() {
+    try {
+      const settings = await backend.fetchAdminSettings();
+      if (!settings?.ok) throw new Error(settings?.message || "Unable to load admin settings.");
+      root.querySelector("#admin-registration-open").value = String(settings.registrationOpen !== false);
+      root.querySelector("#admin-pause-reason").value = settings.pauseReason || "";
+      root.querySelector("#admin-max-teams").value = String(settings.maxTeamsCap || 1000);
+      root.querySelector("#admin-registration-opens").value = toDateTimeLocal(settings.registrationOpensAtIso);
+      root.querySelector("#admin-registration-closes").value = toDateTimeLocal(settings.registrationClosesAtIso);
+      root.querySelector("#admin-entry-fee").value = (Number(settings.registrationFeePaise || 500000) / 100).toFixed(2);
+      root.querySelector("#admin-competition-title").value = settings.competitionTitle || "Vishawayantar - IRC 2026";
+      root.querySelector("#admin-competition-description").value = settings.competitionDescription || "";
+      root.querySelector("#admin-competition-starts").value = toDateTimeLocal(settings.competitionStartsAtIso);
+      root.querySelector("#admin-competition-ends").value = toDateTimeLocal(settings.competitionEndsAtIso);
+      const capacity = root.querySelector("#admin-settings-capacity");
+      if (capacity) {
+        const availability = settings.effectiveRegistrationOpen
+          ? "Accepting registrations"
+          : "Not accepting registrations";
+        capacity.textContent =
+          `${settings.totalTeams || 0} / ${settings.maxTeamsCap || 1000} teams · ${availability}`;
+      }
+    } catch (error) {
+      showFeedback(adminSettingsFeedback, "warning", error?.message || "Unable to load admin settings.");
+    }
+  }
+
+  async function loadAdminUsers() {
+    if (!adminsTbody) return;
+    try {
+      const result = await backend.fetchAdminUsers();
+      if (!result?.ok) throw new Error(result?.message || "Unable to load administrator accounts.");
+      if (!result.admins?.length) {
+        adminsTbody.innerHTML = `<tr><td colspan="6" class="admin-empty-row">No administrator accounts found.</td></tr>`;
+        return;
+      }
+      adminsTbody.innerHTML = result.admins.map((admin) => `
+        <tr>
+          <td>${escapeHtml(admin.displayName || "—")}</td>
+          <td class="mono">${escapeHtml(admin.email || "—")}</td>
+          <td class="mono">${escapeHtml(admin.uid)}</td>
+          <td>${admin.disabled ? "Disabled" : "Active"}</td>
+          <td class="mono">${escapeHtml(admin.createdAt ? formatDateTime(admin.createdAt) : "—")}</td>
+          <td><button type="button" class="portal-ghost-btn admin-view-btn" data-revoke-admin-uid="${escapeHtml(admin.uid)}">Revoke</button></td>
+        </tr>
+      `).join("");
+    } catch (error) {
+      showFeedback(adminUsersFeedback, "warning", error?.message || "Unable to load administrator accounts.");
+    }
+  }
+
+  async function loadAdminAuditLogs() {
+    if (!auditTbody) return;
+    try {
+      const result = await backend.fetchAdminAuditLogs(100);
+      if (!result?.ok) throw new Error(result?.message || "Unable to load admin audit log.");
+      if (!result.events?.length) {
+        auditTbody.innerHTML = `<tr><td colspan="5" class="admin-empty-row">No administrator actions recorded yet.</td></tr>`;
+        return;
+      }
+      auditTbody.innerHTML = result.events.map((event) => `
+        <tr>
+          <td class="mono">${escapeHtml(event.createdAtMs ? formatDateTime(new Date(event.createdAtMs).toISOString()) : "—")}</td>
+          <td>${escapeHtml(event.actorEmail || event.actorUid || "—")}</td>
+          <td class="mono">${escapeHtml(event.action || "—")}</td>
+          <td class="mono">${escapeHtml(event.targetId || "—")}</td>
+          <td>${escapeHtml(JSON.stringify(event.details || {}))}</td>
+        </tr>
+      `).join("");
+    } catch (error) {
+      auditTbody.innerHTML = `<tr><td colspan="5" class="admin-empty-row">${escapeHtml(error?.message || "Unable to load admin audit log.")}</td></tr>`;
+    }
   }
 
   function renderEmailManagementRows(teams = []) {
@@ -1823,7 +2081,13 @@ node --env-file=.env scripts/admin/set-admin-claim.mjs --uid &lt;OLD_UID&gt; --r
 
   // Sidebar & navigation wiring
   root.querySelectorAll("[data-admin-section]").forEach((btn) => {
-    btn.addEventListener("click", () => switchSection(btn.dataset.adminSection));
+    btn.addEventListener("click", async () => {
+      const section = btn.dataset.adminSection;
+      switchSection(section);
+      if (section === "settings") await loadAdminSettings();
+      if (section === "admins") await loadAdminUsers();
+      if (section === "audit") await loadAdminAuditLogs();
+    });
   });
   root.querySelector("#admin-mobile-nav-toggle")?.addEventListener("click", () => {
     sidebarEl?.classList.toggle("is-open");
@@ -1935,37 +2199,150 @@ node --env-file=.env scripts/admin/set-admin-claim.mjs --uid &lt;OLD_UID&gt; --r
   });
 
   paymentsTbody?.addEventListener("click", async (e) => {
-    const btn = e.target.closest("[data-refund-payment-id]");
-    if (!btn) return;
-    const teamUid = btn.dataset.refundTeamUid;
-    const paymentId = btn.dataset.refundPaymentId;
+    const refundBtn = e.target.closest("[data-refund-payment-id]");
+    const reconcileBtn = e.target.closest("[data-reconcile-team-uid]");
+    if (!refundBtn && !reconcileBtn) return;
+
+    if (reconcileBtn) {
+      const teamUid = reconcileBtn.dataset.reconcileTeamUid;
+      const confirmed = await openConfirmDialog({
+        title: "Reconcile Razorpay Payment",
+        message: "Check Razorpay for a captured payment. Only a Razorpay-confirmed captured payment can unlock the Entry Pass.",
+        confirmLabel: "Check Razorpay"
+      });
+      if (!confirmed) return;
+      reconcileBtn.disabled = true;
+      clearFeedback(actionFeedback);
+      try {
+        const result = await backend.reconcileAdminPayment(teamUid);
+        showFeedback(actionFeedback, result.reconciled ? "success" : "info",
+          result.message || "Payment reconciliation completed.");
+        if (result.reconciled) await refreshAdminDataset();
+        await loadAdminAuditLogs();
+      } catch (error) {
+        showFeedback(actionFeedback, "warning", error?.message || "Payment reconciliation failed.");
+      } finally {
+        reconcileBtn.disabled = false;
+      }
+      return;
+    }
+
+    const teamUid = refundBtn.dataset.refundTeamUid;
+    const paymentId = refundBtn.dataset.refundPaymentId;
+    const amountPaise = Number(refundBtn.dataset.refundAmount);
+    const amount = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 }).format(amountPaise / 100);
     const confirmed = await openConfirmDialog({
       title: "Refund Razorpay Payment",
-      message: `Issue a full ₹5,118 refund for payment ${paymentId}? The Entry Pass will be locked after confirmation.`,
+      message: `Issue a full ₹${amount} refund for payment ${paymentId}? The Entry Pass will be locked after confirmation.`,
       confirmLabel: "Refund Payment"
     });
     if (!confirmed) return;
 
-    btn.disabled = true;
+    refundBtn.disabled = true;
     clearFeedback(actionFeedback);
     try {
       const res = await backend.refundAdminPayment({
         teamUid,
         paymentId,
-        amountPaise: 511800,
+        amountPaise,
         reason: "Organizer requested full refund"
       });
       if (res.ok) {
         await refreshAdminDataset(res.message || `Refund ${res.refundId} processed.`);
+        await loadAdminAuditLogs();
       } else {
         showFeedback(actionFeedback, "warning", res.message || "Unable to process refund.");
       }
     } catch (err) {
       showFeedback(actionFeedback, "warning", err.message || "Refund failed.");
     } finally {
-      btn.disabled = false;
+      refundBtn.disabled = false;
     }
   });
+
+  adminSettingsForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    clearFeedback(adminSettingsFeedback);
+    const saveButton = root.querySelector("#admin-settings-save");
+    if (saveButton) saveButton.disabled = true;
+    try {
+      const result = await backend.updateAdminSettings({
+        registrationOpen: root.querySelector("#admin-registration-open").value === "true",
+        pauseReason: root.querySelector("#admin-pause-reason").value.trim(),
+        maxTeamsCap: Number(root.querySelector("#admin-max-teams").value),
+        registrationOpensAtIso: dateTimeToIso(root.querySelector("#admin-registration-opens").value),
+        registrationClosesAtIso: dateTimeToIso(root.querySelector("#admin-registration-closes").value),
+        registrationFeeRupees: Number(root.querySelector("#admin-entry-fee").value),
+        competitionTitle: root.querySelector("#admin-competition-title").value.trim(),
+        competitionDescription: root.querySelector("#admin-competition-description").value.trim(),
+        competitionStartsAtIso: dateTimeToIso(root.querySelector("#admin-competition-starts").value),
+        competitionEndsAtIso: dateTimeToIso(root.querySelector("#admin-competition-ends").value)
+      });
+      if (!result?.ok) throw new Error(result?.message || "Unable to update settings.");
+      showFeedback(adminSettingsFeedback, "success", "Competition and registration settings saved.");
+      await loadAdminSettings();
+      await loadAdminAuditLogs();
+    } catch (error) {
+      showFeedback(adminSettingsFeedback, "warning", error?.message || "Unable to update settings.");
+    } finally {
+      if (saveButton) saveButton.disabled = false;
+    }
+  });
+
+  adminUsersForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    clearFeedback(adminUsersFeedback);
+    const emailInput = root.querySelector("#admin-new-user-email");
+    const email = emailInput?.value.trim() || "";
+    if (!email) return;
+    const confirmed = await openConfirmDialog({
+      title: "Grant Full Admin Access",
+      message: `Grant full organizer administrator permissions to ${email}?`,
+      confirmLabel: "Grant Access"
+    });
+    if (!confirmed) return;
+
+    const grantButton = root.querySelector("#admin-add-user-btn");
+    if (grantButton) grantButton.disabled = true;
+    try {
+      const result = await backend.setAdminUserAccess({ action: "grant", email });
+      if (!result?.ok) throw new Error(result?.message || "Unable to grant admin access.");
+      showFeedback(adminUsersFeedback, "success", result.message || "Admin access granted.");
+      adminUsersForm.reset();
+      await loadAdminUsers();
+      await loadAdminAuditLogs();
+    } catch (error) {
+      showFeedback(adminUsersFeedback, "warning", error?.message || "Unable to grant admin access.");
+    } finally {
+      if (grantButton) grantButton.disabled = false;
+    }
+  });
+
+  adminsTbody?.addEventListener("click", async (e) => {
+    const revokeButton = e.target.closest("[data-revoke-admin-uid]");
+    if (!revokeButton) return;
+    const uid = revokeButton.dataset.revokeAdminUid;
+    const confirmed = await openConfirmDialog({
+      title: "Revoke Admin Access",
+      message: "Remove this account's admin permission and invalidate its active refresh tokens?",
+      confirmLabel: "Revoke Access"
+    });
+    if (!confirmed) return;
+    revokeButton.disabled = true;
+    try {
+      const result = await backend.setAdminUserAccess({ action: "revoke", uid });
+      if (!result?.ok) throw new Error(result?.message || "Unable to revoke admin access.");
+      showFeedback(adminUsersFeedback, "success", result.message || "Admin access revoked.");
+      await loadAdminUsers();
+      await loadAdminAuditLogs();
+    } catch (error) {
+      showFeedback(adminUsersFeedback, "warning", error?.message || "Unable to revoke admin access.");
+    } finally {
+      revokeButton.disabled = false;
+    }
+  });
+
+  root.querySelector("#admin-audit-refresh")?.addEventListener("click", loadAdminAuditLogs);
 
   emailsTbody?.addEventListener("click", async (e) => {
     const btn = e.target.closest("[data-retry-email-reg]");
