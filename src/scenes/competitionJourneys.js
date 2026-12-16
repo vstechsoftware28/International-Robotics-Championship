@@ -28,7 +28,8 @@ export function initCompetitionJourneys(section) {
   let activeId = null;
   let rafId = null;
   let isSectionVisible = true;
-  const clock = new THREE.Clock();
+  const timer = new THREE.Timer();
+  timer.connect(document);
 
   function getOrCreateRenderer() {
     if (!webglReady) return null;
@@ -143,8 +144,9 @@ export function initCompetitionJourneys(section) {
     if (!activeId || !sharedRenderer) return;
     const entry = sceneCache.get(activeId);
     if (!entry) return;
-    const dt = Math.min(0.05, clock.getDelta());
-    const elapsed = clock.getElapsedTime();
+    timer.update();
+    const dt = Math.min(0.05, timer.getDelta());
+    const elapsed = timer.getElapsed();
     entry.update(elapsed, dt);
     const activeDock = docks.find((d) => d.dataset.journeyCard === activeId);
     const activeCfg = getJourneyConfig(activeId);
@@ -254,7 +256,6 @@ export function initCompetitionJourneys(section) {
       if (activeId === compId) syncRendererSize(host);
     }, 480);
 
-    clock.getDelta();
     if (reducedMotion) {
       built.timeline.pause(0);
       updateHudChapter(dock, compId, 0);
@@ -277,7 +278,6 @@ export function initCompetitionJourneys(section) {
     updateHudChapter(dock, compId, 0);
     const built = sceneCache.get(compId);
     if (!built) return;
-    clock.getDelta();
     if (reducedMotion) {
       built.timeline.pause(0);
       renderFrame();
@@ -460,6 +460,7 @@ export function initCompetitionJourneys(section) {
       cleanups.forEach((fn) => fn());
       sceneCache.forEach((entry) => entry.timeline?.kill());
       sceneCache.clear();
+      timer.dispose();
       if (sharedRenderer) {
         sharedRenderer.dispose();
         sharedRenderer = null;

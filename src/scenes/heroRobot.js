@@ -555,15 +555,14 @@ export function initHeroRobotScene(container) {
   updateResponsiveLayout(width);
   window.addEventListener("resize", onResize);
 
+  const timer = new THREE.Timer();
+  timer.connect(document);
   const stopObserving = observeVisibility(container, (visible) => {
     isVisible = visible;
     if (visible && !rafId && !reducedMotion) {
-      clock.getDelta();
       animate();
     }
   });
-
-  const clock = new THREE.Clock();
 
   function renderFrame(elapsed) {
     smoothPointerX += (targetPointerX - smoothPointerX) * 0.05;
@@ -618,7 +617,8 @@ export function initHeroRobotScene(container) {
       return;
     }
     rafId = requestAnimationFrame(animate);
-    const elapsed = clock.getElapsedTime();
+    timer.update();
+    const elapsed = timer.getElapsed();
     renderFrame(elapsed);
   }
 
@@ -638,6 +638,7 @@ export function initHeroRobotScene(container) {
       stopObserving();
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("resize", onResize);
+      timer.dispose();
       renderer.dispose();
     }
   };

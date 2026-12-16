@@ -345,12 +345,12 @@ export function initGlobeExperience(container) {
 
   let isVisible = false;
   let rafId = null;
-  const clock = new THREE.Clock();
+  const timer = new THREE.Timer();
+  timer.connect(document);
 
   const stopObserving = observeVisibility(container, (visible) => {
     isVisible = visible;
     if (visible && !rafId && !reducedMotion) {
-      clock.getDelta();
       animate();
     } else if (visible && reducedMotion) {
       renderFrame(0);
@@ -389,7 +389,8 @@ export function initGlobeExperience(container) {
       return;
     }
     rafId = requestAnimationFrame(animate);
-    renderFrame(clock.getElapsedTime());
+    timer.update();
+    renderFrame(timer.getElapsed());
   }
 
   if (reducedMotion) {
@@ -424,6 +425,7 @@ export function initGlobeExperience(container) {
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("resize", onResize);
+      timer.dispose();
       renderer.dispose();
     }
   };

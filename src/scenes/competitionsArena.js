@@ -474,12 +474,12 @@ export function initCompetitionArenas(section) {
 
   let isVisible = false;
   let rafId = null;
-  const clock = new THREE.Clock();
+  const timer = new THREE.Timer();
+  timer.connect(document);
 
   const stopObserving = observeVisibility(section, (visible) => {
     isVisible = visible;
     if (visible && !rafId && !reducedMotion) {
-      clock.getDelta();
       animate();
     } else if (visible && reducedMotion) {
       renderAll(0.4);
@@ -529,7 +529,8 @@ export function initCompetitionArenas(section) {
       return;
     }
     rafId = requestAnimationFrame(animate);
-    const elapsed = clock.getElapsedTime();
+    timer.update();
+    const elapsed = timer.getElapsed();
     renderAll(elapsed);
   }
 
@@ -542,6 +543,7 @@ export function initCompetitionArenas(section) {
       if (rafId) cancelAnimationFrame(rafId);
       stopObserving();
       window.removeEventListener("resize", syncCanvasSize);
+      timer.dispose();
       renderer.dispose();
     }
   };
