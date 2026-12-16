@@ -30,6 +30,27 @@ function escapeHtml(value) {
     .replace(/'/g, "&#39;");
 }
 
+function getFeeBreakdown(data = {}) {
+  const registrationFeePaise = Number(data.registrationFeePaise);
+  const gatewayFeePaise = Number(data.gatewayFeePaise);
+  const gstPaise = Number(data.gstPaise);
+  const totalPayablePaise = Number(data.totalPayablePaise ?? data.chargeAmountPaise);
+  if (
+    ![registrationFeePaise, gatewayFeePaise, gstPaise, totalPayablePaise].every(Number.isSafeInteger) ||
+    registrationFeePaise < 100 ||
+    gatewayFeePaise < 0 ||
+    gstPaise < 0 ||
+    totalPayablePaise !== registrationFeePaise + gatewayFeePaise + gstPaise
+  ) {
+    return null;
+  }
+  return { registrationFeePaise, gatewayFeePaise, gstPaise, totalPayablePaise };
+}
+
+function formatRupees(paise) {
+  return new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 }).format(paise / 100);
+}
+
 function renderStudentFieldControl(studentIndex, field, isLeader) {
   const fieldId = `student-${studentIndex}-${field.id}`;
   const fieldName = `student_${studentIndex}_${field.id}`;
@@ -319,6 +340,7 @@ function renderDashboardMarkup(dashboard, razorpayTestMode = false) {
   const passId = dashboard.registrationId || "VSH-2026-PENDING";
   const isVerified = Boolean(dashboard.isVerifiedSession);
   const isDemo = Boolean(dashboard.isDemoRecord);
+  const fee = getFeeBreakdown(dashboard);
   const statusBadgeClass = isVerified ? "is-verified" : "is-unverified";
   const qrPayload = buildPassVerificationPayload(dashboard);
   const paymentState = dashboard.paymentStatus?.state || "Pending";
@@ -391,11 +413,12 @@ function renderDashboardMarkup(dashboard, razorpayTestMode = false) {
             isVerified && !isDemo && !paymentPaid
               ? `
                 <button type="button" class="button-primary payment-pay-btn" id="pay-registration-btn">
-                  Pay ₹5,118 &amp; Unlock Entry Pass
+                  ${fee ? `Pay ₹${formatRupees(fee.totalPayablePaise)} &amp; Unlock Entry Pass` : "Continue to Payment &amp; Unlock Entry Pass"}
                 </button>
                 <p class="payment-fee-note" id="payment-fee-note">
-                  ₹5,000 registration fee + ₹118 gateway charge (2% ₹100 + ₹18 GST).
-                  <strong>₹5,118 total payable</strong>
+                  ${fee
+                    ? `₹${formatRupees(fee.registrationFeePaise)} registration fee + ₹${formatRupees(fee.gatewayFeePaise)} gateway charge (incl. ₹${formatRupees(fee.gstPaise)} GST). <strong>₹${formatRupees(fee.totalPayablePaise)} total payable</strong>`
+                    : "The registration fee and applicable charges will be shown before checkout."}
                   ${razorpayTestMode ? '<span class="status-badge unconfirmed">Razorpay Test Mode</span>' : ""}
                 </p>
               `
@@ -450,7 +473,11 @@ function renderDashboardMarkup(dashboard, razorpayTestMode = false) {
             </div>
             <div>
               <dt>Fee Breakdown</dt>
-              <dd id="payment-fee-breakdown">₹5,000 registration + ₹118 gateway charge</dd>
+              <dd id="payment-fee-breakdown">${
+                fee
+                  ? `₹${formatRupees(fee.registrationFeePaise)} registration + ₹${formatRupees(fee.gatewayFeePaise)} gateway charge, including ₹${formatRupees(fee.gstPaise)} GST`
+                  : "Fee shown before checkout"
+              }</dd>
             </div>
             <div>
               <dt>Transaction / Reference ID</dt>
@@ -525,7 +552,7 @@ function renderDashboardMarkup(dashboard, razorpayTestMode = false) {
                   isVerified
                     ? isDemo || paymentPaid
                       ? "Download your A5 Entry Pass or complete A4 Team Registration Form PDF (authenticated team data only)."
-                      : "Complete the ₹5,118 payment to unlock your official Entry Pass."
+                      : "Complete the payment shown above to unlock your official Entry Pass."
                     : "Sign in as a registered team to download your official Entry Pass and Full Registration Form."
                 }
               </span>
@@ -1573,44 +1600,46 @@ export function initRegistrationPortal({ onClose }) {
     const downloadFullFormBtn = dashboardMount.querySelector("#download-registration-form-btn");
     const payRegistrationBtn = dashboardMount.querySelector("#pay-registration-btn");
     const passFeedback = dashboardMount.querySelector("#pass-download-feedback");
-    let payableAmountPaise = 511800;
+    const lockedFee = getFeeBreakdown(teamRecord);
+    let payableAmountPaise = lockedFee?.totalPayablePaise || 0;
+    const getPayButtonLabel = () =>
+      payableAmountPaise > 0
+        ? `Pay ₹${formatRupees(payableAmountPaise)} & Unlock Entry Pass`
+        : "Continue to Payment & Unlock Entry Pass";
+    const updatePaymentFeeDisplay = (fee) => {
+      payableAmountPaise = fee.totalPayablePaise;
+      if (payRegistrationBtn) {
+        payRegistrationBtn.textContent = getPayButtonLabel();
+      }
+      const feeNote = dashboardMount.querySelector("#payment-fee-note");
+      if (feeNote) {
+        feeNote.innerHTML =
+          `₹${formatRupees(fee.registrationFeePaise)} registration fee + ₹${formatRupees(fee.gatewayFeePaise)} gateway charge` +
+          ` (incl. ₹${formatRupees(fee.gstPaise)} GST). <strong>₹${formatRupees(fee.totalPayablePaise)} total payable</strong>` +
+          `${portalBackend.razorpayTestMode ? ' <span class="status-badge unconfirmed">Razorpay Test Mode</span>' : ""}`;
+      }
+      const feeBreakdown = dashboardMount.querySelector("#payment-fee-breakdown");
+      if (feeBreakdown) {
+        feeBreakdown.textContent =
+          `₹${formatRupees(fee.registrationFeePaise)} registration + ₹${formatRupees(fee.gatewayFeePaise)} gateway charge, including ₹${formatRupees(fee.gstPaise)} GST`;
+      }
+    };
 
     if (payRegistrationBtn && typeof portalBackend.fetchPublicPortalStatus === "function") {
+      if (lockedFee) updatePaymentFeeDisplay(lockedFee);
       portalBackend.fetchPublicPortalStatus().then((settings) => {
         if (currentRenderToken !== dashboardRenderToken || !settings?.ok) return;
-        const basePaise = Number(settings.registrationFeePaise);
-        const gatewayPaise = Number(settings.gatewayFeePaise);
-        const gstPaise = Number(settings.gstPaise);
-        const totalPaise = Number(settings.chargeAmountPaise);
-        if (![basePaise, gatewayPaise, gstPaise, totalPaise].every(Number.isSafeInteger) ||
-            basePaise < 100 || totalPaise <= 0 ||
-            basePaise + gatewayPaise + gstPaise !== totalPaise) {
+        const fee = lockedFee || getFeeBreakdown(settings);
+        if (!fee) {
           throw new Error("The current registration fee settings are invalid.");
         }
-        payableAmountPaise = totalPaise;
-        const formatRupees = (paise) => new Intl.NumberFormat("en-IN", {
-          maximumFractionDigits: 2
-        }).format(paise / 100);
+        updatePaymentFeeDisplay(fee);
         const formatDate = (value) => {
           const date = value ? new Date(value) : null;
           return date && !Number.isNaN(date.getTime())
             ? new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short" }).format(date)
             : "";
         };
-        payRegistrationBtn.textContent =
-          `Pay ₹${formatRupees(totalPaise)} & Unlock Entry Pass`;
-        const feeNote = dashboardMount.querySelector("#payment-fee-note");
-        if (feeNote) {
-          feeNote.innerHTML =
-            `₹${formatRupees(basePaise)} registration fee + ₹${formatRupees(gatewayPaise)} gateway charge` +
-            ` (incl. ₹${formatRupees(gstPaise)} GST). <strong>₹${formatRupees(totalPaise)} total payable</strong>` +
-            `${portalBackend.razorpayTestMode ? ' <span class="status-badge unconfirmed">Razorpay Test Mode</span>' : ""}`;
-        }
-        const feeBreakdown = dashboardMount.querySelector("#payment-fee-breakdown");
-        if (feeBreakdown) {
-          feeBreakdown.textContent =
-            `₹${formatRupees(basePaise)} registration + ₹${formatRupees(gatewayPaise)} gateway charge, including ₹${formatRupees(gstPaise)} GST`;
-        }
         const competitionTitle = dashboardMount.querySelector("#dashboard-competition-title");
         const competitionDescription = dashboardMount.querySelector("#dashboard-competition-description");
         const competitionDates = dashboardMount.querySelector("#dashboard-competition-dates");
@@ -1665,6 +1694,11 @@ export function initRegistrationPortal({ onClose }) {
         if (!order?.ok || !order.orderId) {
           throw new Error(order?.message || "Unable to start payment.");
         }
+        if (!Number.isSafeInteger(Number(order.amountPaise)) || Number(order.amountPaise) < 100) {
+          throw new Error("Payment order returned an invalid amount.");
+        }
+        payableAmountPaise = Number(order.amountPaise);
+        payRegistrationBtn.textContent = getPayButtonLabel();
 
         await loadRazorpayCheckout();
         const checkout = new window.Razorpay({
@@ -1707,7 +1741,7 @@ export function initRegistrationPortal({ onClose }) {
           modal: {
             ondismiss: () => {
               payRegistrationBtn.disabled = false;
-              payRegistrationBtn.textContent = `Pay ₹${(payableAmountPaise / 100).toLocaleString("en-IN")} & Unlock Entry Pass`;
+              payRegistrationBtn.textContent = getPayButtonLabel();
             }
           }
         });
@@ -1724,7 +1758,7 @@ export function initRegistrationPortal({ onClose }) {
           }
           showFeedback(passFeedback, "warning", `${reason}. Please try again.`);
           payRegistrationBtn.disabled = false;
-          payRegistrationBtn.textContent = `Pay ₹${(payableAmountPaise / 100).toLocaleString("en-IN")} & Unlock Entry Pass`;
+          payRegistrationBtn.textContent = getPayButtonLabel();
         });
         checkout.open();
       } catch (error) {
@@ -1734,7 +1768,7 @@ export function initRegistrationPortal({ onClose }) {
           error?.message || "Unable to start payment. Please try again."
         );
         payRegistrationBtn.disabled = false;
-        payRegistrationBtn.textContent = `Pay ₹${(payableAmountPaise / 100).toLocaleString("en-IN")} & Unlock Entry Pass`;
+        payRegistrationBtn.textContent = getPayButtonLabel();
       }
     });
 
@@ -1752,7 +1786,7 @@ export function initRegistrationPortal({ onClose }) {
         showFeedback(
           passFeedback,
           "warning",
-          "Complete your ₹5,118 payment to unlock the official Entry Pass."
+          "Complete the payment shown above to unlock the official Entry Pass."
         );
         return;
       }

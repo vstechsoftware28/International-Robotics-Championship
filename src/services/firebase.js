@@ -248,6 +248,10 @@ export function normalizeTeamRecord(data = {}, paymentsList = []) {
       gatewayRef: data.transactionReferenceId || "Not Available",
       paymentDate: data.paymentDate || "Not Available"
     },
+    registrationFeePaise: data.registrationFeePaise ?? null,
+    gatewayFeePaise: data.gatewayFeePaise ?? null,
+    gstPaise: data.gstPaise ?? null,
+    totalPayablePaise: data.totalPayablePaise ?? null,
     paymentHistory: rawHistory.map((item) => ({
       referenceId: item.referenceId || item.transactionReferenceId || item.id || "—",
       status: item.status || "—",

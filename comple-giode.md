@@ -67,7 +67,7 @@ The current API dispatcher and Netlify handlers are the current backend path. Th
 3. Razorpay Checkout collects payment in the browser.
 4. The backend verifies the Razorpay signature and confirms the captured payment against the stored order before changing payment status to Paid.
 5. The entry pass is unlocked only after the backend confirms capture. If the browser does not complete verification, an admin can reconcile the order directly with Razorpay.
-6. The current fee model is base registration fee + 2% gateway fee + 18% GST on the gateway fee. With the default ₹5,000 base fee, the expected checkout total is ₹5,118.
+6. The fee model is base registration fee + 2% gateway fee + 18% GST on the gateway fee. The complete fee breakdown is stored with the team when registration is finalized; confirmation emails, queued email retries, and later checkout orders use that same quote. Admin fee changes apply to registrations finalized afterward. With the default ₹5,000 base fee, the expected checkout total is ₹5,118.
 7. Admin refunds currently support **full refunds only**. A successful refund changes payment state and revokes pass validity.
 
 ### Admin access and operations

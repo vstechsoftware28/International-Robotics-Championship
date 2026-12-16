@@ -2291,6 +2291,11 @@ body.portal-active .portal-modal {
     text-align: center;
   }
 
+  .admin-portal-page #admin-login-gate .portal-section-head {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
   .admin-banner-actions {
     width: 100%;
   }

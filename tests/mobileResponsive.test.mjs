@@ -72,7 +72,7 @@ test("portal.css optimizes mobile form inputs (16px no-zoom), touch buttons, stu
   assert.ok(portalCss.includes(".payment-pay-btn"));
   assert.ok(portalCss.includes(".payment-fee-note"));
   assert.ok(portalView.includes('currentTeam.paymentStatus?.state !== "Paid"'));
-  assert.ok(portalView.includes("Pay ₹5,118 &amp; Unlock Entry Pass"));
+  assert.ok(portalView.includes("Pay ₹${formatRupees(fee.totalPayablePaise)} &amp; Unlock Entry Pass"));
 });
 
 test("Contact/Registration CTA (#register-cta) displays Register Now and opens the registration portal", () => {

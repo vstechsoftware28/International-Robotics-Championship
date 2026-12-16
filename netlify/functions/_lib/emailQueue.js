@@ -31,16 +31,28 @@ function escapeHtml(value) {
     .replace(/'/g, "&#39;");
 }
 
+function getPaymentInstruction(paymentAmountPaise) {
+  if (!Number.isSafeInteger(paymentAmountPaise) || paymentAmountPaise < 100) {
+    return "Complete the payment amount shown in your participant dashboard. The official Entry Pass becomes available only after Razorpay confirms successful payment.";
+  }
+  const amount = new Intl.NumberFormat("en-IN", {
+    maximumFractionDigits: 2
+  }).format(paymentAmountPaise / 100);
+  return `Complete the ₹${amount} payment from your participant dashboard. The official Entry Pass becomes available only after Razorpay confirms successful payment.`;
+}
+
 function buildConfirmationEmailContent({
   toEmail,
   teamName,
   schoolName,
   grade,
   registrationId,
+  paymentAmountPaise = null,
   loginUrl = "https://international-robotics-comp.netlify.app/#/portal/login"
 }) {
   const safeLoginUrl = String(loginUrl || "https://international-robotics-comp.netlify.app/#/portal/login").trim();
   const competitionName = "Vishawayantar - IRC";
+  const paymentInstruction = getPaymentInstruction(paymentAmountPaise);
 
   // Strict security: NEVER include passwords, OTPs, Firebase credentials, or other students' PII.
   return {
@@ -69,7 +81,7 @@ function buildConfirmationEmailContent({
       "- All four team members share these common login credentials to view the team dashboard and download the Entry Pass.",
       "",
       "Payment & Entry Pass:",
-      "Complete the ₹5,118 payment from your participant dashboard. The official Entry Pass becomes available only after Razorpay confirms successful payment.",
+      paymentInstruction,
       "",
       "Security Reminder: Your password and OTPs are never sent in confirmation emails. Keep your self-created password saved safely."
     ].join("\n"),
@@ -96,7 +108,7 @@ function buildConfirmationEmailContent({
             <li>Enter your <strong>Team Registration ID:</strong> ${escapeHtml(registrationId)}</li>
           </ol>
         </div>
-        <p style="color:#9eb8d9; font-size:13px;"><strong>Payment &amp; Entry Pass:</strong> Complete the ₹5,118 payment from your participant dashboard. Your official Entry Pass becomes available only after Razorpay confirms successful payment.</p>
+        <p style="color:#9eb8d9; font-size:13px;"><strong>Payment &amp; Entry Pass:</strong> ${escapeHtml(paymentInstruction)}</p>
         <p style="color:#9eb8d9; font-size:13px;"><strong>Security Reminder:</strong> For your safety, your password is never included in this email. Keep it stored securely.</p>
       </div>
     `
@@ -217,6 +229,7 @@ async function dispatchOrQueueConfirmationEmail({
   teamName,
   schoolName,
   grade,
+  paymentAmountPaise = null,
   loginUrl,
   nowMs = Date.now()
 }) {
@@ -268,6 +281,7 @@ async function dispatchOrQueueConfirmationEmail({
       teamName,
       schoolName,
       grade,
+      paymentAmountPaise,
       loginUrl: resolvedLoginUrl,
       status,
       attempts,
@@ -317,6 +331,7 @@ async function dispatchOrQueueConfirmationEmail({
     schoolName,
     grade,
     registrationId,
+    paymentAmountPaise,
     loginUrl: resolvedLoginUrl
   });
   const result = await sendEmail(brevoConfig, content);
@@ -330,6 +345,7 @@ async function dispatchOrQueueConfirmationEmail({
       teamName,
       schoolName,
       grade,
+      paymentAmountPaise,
       loginUrl: resolvedLoginUrl,
       status: "sent",
       provider: "brevo",
@@ -526,6 +542,7 @@ async function drainConfirmationOutbox({
       schoolName: lease.schoolName,
       grade: lease.grade,
       registrationId: lease.registrationId,
+      paymentAmountPaise: lease.paymentAmountPaise,
       loginUrl: lease.loginUrl || brevoConfig?.portalLoginUrl
     });
     const sendRes = await sendEmail(brevoConfig, emailContent);

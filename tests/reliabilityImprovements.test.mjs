@@ -271,6 +271,7 @@ test("Step 3 Brevo Email Queue & Daily Ledger: 40/day OTP reserve out of 300/day
     teamName: "Team 261",
     schoolName: "Apex High",
     grade: "Grade A (1–3 Standard)",
+    paymentAmountPaise: 273000,
     nowMs: clockMs
   });
   assert.equal(qRes.emailSent, false);
@@ -278,6 +279,7 @@ test("Step 3 Brevo Email Queue & Daily Ledger: 40/day OTP reserve out of 300/day
   assert.equal(qRes.emailQuotaExceeded, true);
   const queuedDoc = db._dump("emailOutbox").get("confirm_A1099");
   assert.equal(queuedDoc.status, "pending");
+  assert.equal(queuedDoc.paymentAmountPaise, 273000);
   assert.equal("password" in queuedDoc, false);
 
   // Even when confirmations hit 260/day soft cap, Forgot Password OTP STILL sends using the 40/day reserve!
@@ -301,6 +303,9 @@ test("Step 3 Brevo Email Queue & Daily Ledger: 40/day OTP reserve out of 300/day
   assert.equal(drain1.processed, 1);
   assert.equal(drain1.sent, 1);
   assert.equal(db._dump("emailOutbox").get("confirm_A1099").status, "sent");
+  assert.equal(db._dump("emailOutbox").get("confirm_A1099").paymentAmountPaise, 273000);
+  assert.ok(sentEmails.at(-1).text.includes("₹2,730"));
+  assert.equal(sentEmails.at(-1).text.includes("₹5,118"), false);
 
   // Running drain again sends zero duplicates (strict idempotency)
   const drain2 = await handlers.drainEmailQueue({ batchSize: 10 });

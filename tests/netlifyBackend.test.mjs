@@ -380,7 +380,8 @@ test("Netlify Backend Full Flow: Grade IDs, Cloudinary authenticated uploads & r
     registrationOpen: true,
     registrationClosesAtMs: clockMs - 1,
     maxTeamsCap: 1000,
-    totalTeams: 0
+    totalTeams: 0,
+    registrationFeePaise: 250000
   });
   await assert.rejects(
     () => handlers.prepareTeamRegistration({
@@ -398,7 +399,8 @@ test("Netlify Backend Full Flow: Grade IDs, Cloudinary authenticated uploads & r
   await db.collection("systemConfig").doc("portalStatus").set({
     registrationOpen: true,
     maxTeamsCap: 1000,
-    totalTeams: 0
+    totalTeams: 0,
+    registrationFeePaise: 250000
   });
 
   // 1. Rollback test: prepare Team R -> fail finalize (missing upload) -> rollback cleans Auth & partial Cloudinary upload
@@ -524,6 +526,11 @@ test("Netlify Backend Full Flow: Grade IDs, Cloudinary authenticated uploads & r
   assert.equal(finA.registrationId, "B10071");
   assert.equal(finA.paymentStatus, "Pending");
   assert.equal(finA.emailSent, true);
+  const teamA = db._dump("teams").get(prepA.uid);
+  assert.equal(teamA.registrationFeePaise, 250000);
+  assert.equal(teamA.gatewayFeePaise, 5000);
+  assert.equal(teamA.gstPaise, 900);
+  assert.equal(teamA.totalPayablePaise, 255900);
 
   // Verify Confirmation Email goes strictly to Team Leader & omits password
   const mailA = sentEmails.at(-1);
@@ -532,6 +539,8 @@ test("Netlify Backend Full Flow: Grade IDs, Cloudinary authenticated uploads & r
   assert.ok(mailA.html.includes("Vishawayantar - IRC"));
   assert.ok(mailA.text.includes("B10071"));
   assert.ok(mailA.text.includes("Bravo Bots"));
+  assert.ok(mailA.text.includes("₹2,559"));
+  assert.equal(mailA.text.includes("₹5,118"), false);
   assert.equal(mailA.text.includes("TeamBPassword#1"), false);
 
   // 3. Register Team C (Grade C -> C10071) & test Resend quota exhaustion queues confirmation without losing registration
@@ -687,7 +696,14 @@ test("Razorpay payment verifies captured payment and unlocks the entry pass only
     registrationId,
     teamName: "Payment Team",
     paymentStatus: "Pending",
-    verificationToken
+    verificationToken,
+    registrationFeePaise: 250000,
+    gatewayFeePaise: 5000,
+    gstPaise: 900,
+    totalPayablePaise: 255900
+  });
+  db._dump("systemConfig").set("portalStatus", {
+    registrationFeePaise: 800000
   });
   db._dump("passVerifications").set(verificationToken, {
     valid: true,
@@ -724,7 +740,7 @@ test("Razorpay payment verifies captured payment and unlocks the entry pass only
           ok: true,
           json: async () => ({
             id: "order_payment_test",
-            amount: 511800,
+            amount: 255900,
             currency: "INR"
           })
         };
@@ -734,7 +750,7 @@ test("Razorpay payment verifies captured payment and unlocks the entry pass only
         json: async () => ({
           id: "pay_payment_test",
           order_id: "order_payment_test",
-          amount: 511800,
+          amount: 255900,
           currency: "INR",
           status: "captured",
           method: "upi"
@@ -746,10 +762,10 @@ test("Razorpay payment verifies captured payment and unlocks the entry pass only
 
   const order = await handlers.createRazorpayPaymentOrder({}, contextAuth);
   assert.equal(order.ok, true);
-  assert.equal(order.amountPaise, 511800);
+  assert.equal(order.amountPaise, 255900);
   assert.equal(order.currency, "INR");
   const orderRequest = JSON.parse(fetchCalls[0].options.body);
-  assert.equal(orderRequest.amount, 511800);
+  assert.equal(orderRequest.amount, 255900);
   assert.equal(orderRequest.currency, "INR");
 
   await assert.rejects(
@@ -782,6 +798,10 @@ test("Razorpay payment verifies captured payment and unlocks the entry pass only
   assert.equal(verified.passUnlocked, true);
   assert.equal(db._dump("teams").get(teamUid).paymentStatus, "Paid");
   assert.equal(db._dump("teams").get(teamUid).transactionReferenceId, "pay_payment_test");
+  assert.equal(
+    db._dump("teams").get(teamUid).paymentHistory.at(-1).amount,
+    "INR 2559"
+  );
   assert.equal(
     db._dump("teams/uid-payment-team/payments").get("pay_payment_test").status,
     "Paid"

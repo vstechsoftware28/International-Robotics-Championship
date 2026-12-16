@@ -907,6 +907,8 @@ function createNetlifyPortalHandlers({
       const existing = existingTeamCheck.data();
       if (existing?.attemptId === attemptId) {
         const confirmationRecipient = existing.leaderEmail || existing.teamLoginEmail;
+        const existingPaymentConfig = await getEffectiveRazorpayConfig();
+        const paymentConfig = getTeamPaymentConfig(existing, existingPaymentConfig);
         const emailResult = await dispatchOrQueueConfirmationEmail({
           db,
           sendEmail,
@@ -917,6 +919,7 @@ function createNetlifyPortalHandlers({
           teamName: existing.teamName,
           schoolName: existing.schoolName,
           grade: existing.category,
+          paymentAmountPaise: paymentConfig.chargeAmountPaise,
           loginUrl: emailConfig?.portalLoginUrl,
           nowMs: now()
         });
@@ -1032,6 +1035,7 @@ function createNetlifyPortalHandlers({
 
     const verificationToken = crypto.randomBytes(16).toString("hex");
     const createdAtIso = new Date(now()).toISOString();
+    const registrationPaymentConfig = await getEffectiveRazorpayConfig();
     const leaderGrade = finalStudents[0]?.grade || "Not Specified";
     const gradePrefix = draft.gradePrefix || getGradePrefix(leaderGrade);
     const draftLockRef = db.collection("draftRegistrations").doc(uid);
@@ -1125,6 +1129,10 @@ function createNetlifyPortalHandlers({
         gradeCategory: leaderGrade,
         registrationStatus: "Submitted",
         paymentStatus: "Pending",
+        registrationFeePaise: registrationPaymentConfig.baseAmountPaise,
+        gatewayFeePaise: registrationPaymentConfig.gatewayFeePaise,
+        gstPaise: registrationPaymentConfig.gstPaise,
+        totalPayablePaise: registrationPaymentConfig.chargeAmountPaise,
         paymentAmount: null,
         paymentCurrency: "INR",
         transactionReferenceId: null,
@@ -1213,6 +1221,7 @@ function createNetlifyPortalHandlers({
         teamName: draft.teamName,
         schoolName: draft.schoolName,
         grade: leaderGrade,
+        paymentAmountPaise: registrationPaymentConfig.chargeAmountPaise,
         loginUrl: emailConfig?.portalLoginUrl,
         nowMs: now()
       })
@@ -1534,7 +1543,7 @@ function createNetlifyPortalHandlers({
       const configSnap = await db.collection("systemConfig").doc("portalStatus").get();
       const settings = configSnap.exists ? configSnap.data() : {};
       const baseAmountPaise = Number(
-        settings.registrationFeePaise || razorpayConfig.baseAmountPaise
+        settings.registrationFeePaise || razorpayConfig?.baseAmountPaise || 500000
       );
       const gatewayFeePaise = Math.round(baseAmountPaise * 0.02);
       const gstPaise = Math.round(gatewayFeePaise * 0.18);
@@ -1545,6 +1554,29 @@ function createNetlifyPortalHandlers({
         gstPaise,
         chargeAmountPaise: baseAmountPaise + gatewayFeePaise + gstPaise
       };
+    }
+
+    function getTeamPaymentConfig(team, currentConfig) {
+      const baseAmountPaise = Number(team.registrationFeePaise);
+      const gatewayFeePaise = Number(team.gatewayFeePaise);
+      const gstPaise = Number(team.gstPaise);
+      const chargeAmountPaise = Number(team.totalPayablePaise);
+      if (
+        [baseAmountPaise, gatewayFeePaise, gstPaise, chargeAmountPaise].every(Number.isSafeInteger) &&
+        baseAmountPaise >= 100 &&
+        gatewayFeePaise >= 0 &&
+        gstPaise >= 0 &&
+        chargeAmountPaise === baseAmountPaise + gatewayFeePaise + gstPaise
+      ) {
+        return {
+          ...currentConfig,
+          baseAmountPaise,
+          gatewayFeePaise,
+          gstPaise,
+          chargeAmountPaise
+        };
+      }
+      return currentConfig;
     }
 
     async function getPaymentEligibleTeam(contextAuth) {
@@ -1575,7 +1607,8 @@ function createNetlifyPortalHandlers({
   async function createRazorpayPaymentOrder(data, contextAuth) {
       assertRazorpayConfigured();
       const { teamRef, team } = await getPaymentEligibleTeam(contextAuth);
-      const paymentConfig = await getEffectiveRazorpayConfig();
+      const currentPaymentConfig = await getEffectiveRazorpayConfig();
+      const paymentConfig = getTeamPaymentConfig(team, currentPaymentConfig);
 
       if (team.paymentOrderId) {
         const existingOrderSnap = await db.collection("paymentOrders").doc(team.paymentOrderId).get();
@@ -1773,7 +1806,7 @@ function createNetlifyPortalHandlers({
             {
               referenceId: paymentId,
               status: "Paid",
-              amount: `INR ${razorpayConfig.chargeAmountPaise / 100}`,
+              amount: `INR ${expectedAmountPaise / 100}`,
               date: paidAtIso
             }
           ],
@@ -2152,6 +2185,10 @@ function createNetlifyPortalHandlers({
         gradeCategory: team.gradeCategory || "",
         registrationStatus: team.registrationStatus || "Submitted",
         paymentStatus: team.paymentStatus || "Pending",
+        registrationFeePaise: team.registrationFeePaise ?? null,
+        gatewayFeePaise: team.gatewayFeePaise ?? null,
+        gstPaise: team.gstPaise ?? null,
+        totalPayablePaise: team.totalPayablePaise ?? null,
         paymentAmount: team.paymentAmount ?? null,
         paymentCurrency: team.paymentCurrency || "INR",
         transactionReferenceId: team.transactionReferenceId || null,
