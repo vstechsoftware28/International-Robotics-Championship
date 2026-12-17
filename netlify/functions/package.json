@@ -1,0 +1,5 @@
+{
+  "name": "irc-netlify-functions",
+  "private": true,
+  "type": "commonjs"
+}

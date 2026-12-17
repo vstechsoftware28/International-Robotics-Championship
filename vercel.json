@@ -1,0 +1,7 @@
+{
+  "functions": {
+    "api/[endpoint].js": {
+      "includeFiles": "netlify/functions/**"
+    }
+  }
+}

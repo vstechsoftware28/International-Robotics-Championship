@@ -1,0 +1,40 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return request.auth != null && request.auth.token.admin == true;
+    }
+
+    // Student Passport Size Photos: JPG, JPEG, PNG only, max 5 MB
+    match /team-assets/{uid}/student-{studentIndex}/passport/{fileName} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow write: if isOwner(uid)
+        && studentIndex in ['1', '2', '3', '4']
+        && request.resource != null
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|jpg|png)');
+    }
+
+    // Student School ID Documents: JPG, JPEG, PNG, PDF, max 5 MB
+    match /team-assets/{uid}/student-{studentIndex}/school-id/{fileName} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow write: if isOwner(uid)
+        && studentIndex in ['1', '2', '3', '4']
+        && request.resource != null
+        && request.resource.size <= 5 * 1024 * 1024
+        && (
+          request.resource.contentType.matches('image/(jpeg|jpg|png)') ||
+          request.resource.contentType == 'application/pdf'
+        );
+    }
+
+    // Deny all other storage paths
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
