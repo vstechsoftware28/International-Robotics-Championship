@@ -74,10 +74,17 @@ export const COMPETITIONS_DATA = [
     hideSpecs: true,
     specs: [],
     rulebook: {
+<<<<<<< HEAD
       available: false,
       pdfUrl: null,
       statusLabel: "Rule Book Coming Soon",
       note: "The dedicated Maze Solver official PDF rulebook is not yet published and will be released ahead of the competition."
+=======
+      available: true,
+      pdfUrl: "/rules/Maze-Solver-Rulebook.pdf",
+      statusLabel: "Official PDF Available",
+      note: "Download the official Maze Solver Level 1 PDF rulebook covering eligibility, robot specifications, inspection, match rules, and tie-break procedures."
+>>>>>>> master
     }
   },
   {
@@ -101,10 +108,17 @@ export const COMPETITIONS_DATA = [
     hideSpecs: true,
     specs: [],
     rulebook: {
+<<<<<<< HEAD
       available: false,
       pdfUrl: null,
       statusLabel: "Rule Book Coming Soon",
       note: "The dedicated Escape Through the Obstacle official PDF rulebook is not yet published and will be released ahead of the competition."
+=======
+      available: true,
+      pdfUrl: "/rules/Escape-Through-the-Obstacle-Rulebook.pdf",
+      statusLabel: "Official PDF Available",
+      note: "Download the official Escape Through the Obstacle Level 1 PDF rulebook covering eligibility, robot specifications, inspection, match rules, and tie-break procedures."
+>>>>>>> master
     }
   },
   {
@@ -128,10 +142,17 @@ export const COMPETITIONS_DATA = [
     hideSpecs: true,
     specs: [],
     rulebook: {
+<<<<<<< HEAD
       available: false,
       pdfUrl: null,
       statusLabel: "Rule Book Coming Soon",
       note: "The dedicated Clash Arena official PDF rulebook is not yet published and will be released ahead of the competition."
+=======
+      available: true,
+      pdfUrl: "/rules/Clash-Arena-Rulebook.pdf",
+      statusLabel: "Official PDF Available",
+      note: "Download the official Clash Arena Level 1 PDF rulebook covering eligibility, robot specifications, inspection, match rules, and tie-break procedures."
+>>>>>>> master
     }
   }
 ];
@@ -187,15 +208,26 @@ function renderAwardHighlightIcon(kind) {
 export function renderCompetitionDetailsMarkup(competition) {
   if (!competition) return "";
 
+<<<<<<< HEAD
+=======
+  const rulebookFilename = competition.rulebook?.pdfUrl
+    ? String(competition.rulebook.pdfUrl).split("/").pop() || "rulebook.pdf"
+    : "rulebook.pdf";
+
+>>>>>>> master
   const rulebookActionMarkup =
     competition.rulebook?.available && competition.rulebook?.pdfUrl
       ? `
         <a
           class="button-primary comp-rulebook-btn"
           href="${escapeHtml(competition.rulebook.pdfUrl)}"
+<<<<<<< HEAD
           download
           target="_blank"
           rel="noopener noreferrer"
+=======
+          download="${escapeHtml(rulebookFilename)}"
+>>>>>>> master
         >
           <svg class="icon-btn-svg" viewBox="0 0 20 20" fill="none" aria-hidden="true">
             <path d="M10 3.5V12.5M10 12.5L6.5 9M10 12.5L13.5 9M4 15.5H16" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>

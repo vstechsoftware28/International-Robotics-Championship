@@ -69,6 +69,128 @@ function getTargetRotationForCoords(lat, lon) {
   return { rotX, rotY };
 }
 
+<<<<<<< HEAD
+=======
+function distPointToRect(px, py, rx, ry, rw, rh) {
+  const dx = Math.max(rx - px, 0, px - (rx + rw));
+  const dy = Math.max(ry - py, 0, py - (ry + rh));
+  return Math.hypot(dx, dy);
+}
+
+function rectsOverlap(a, b, pad = 10) {
+  return !(
+    a.x + a.w + pad <= b.x ||
+    b.x + b.w + pad <= a.x ||
+    a.y + a.h + pad <= b.y ||
+    b.y + b.h + pad <= a.y
+  );
+}
+
+export function computeCountryLabelLayout({
+  width,
+  height,
+  extraX = 0,
+  globeRadiusPx,
+  markers,
+  arcPoints = [],
+  prevBoxes = null
+}) {
+  const cx = width / 2;
+  const cy = height / 2;
+  const pad = 6;
+  const minX = pad - extraX;
+  const maxX = width - pad + extraX;
+  const minY = pad;
+  const maxY = height - pad;
+
+  const placed = {};
+  const placedList = [];
+
+  for (let idx = 0; idx < markers.length; idx++) {
+    const marker = markers[idx];
+    const bw = marker.boxW || 72;
+    const bh = marker.boxH || 24;
+    const maxBoxX = Math.max(minX, maxX - bw);
+    const maxBoxY = Math.max(minY, maxY - bh);
+
+    const candidates = [
+      { x: minX, y: minY },
+      { x: maxBoxX, y: minY },
+      { x: minX, y: maxBoxY },
+      { x: maxBoxX, y: maxBoxY }
+    ];
+
+    for (let i = 0; i < 72; i++) {
+      const angle = (i / 72) * Math.PI * 2;
+      const ca = Math.cos(angle);
+      const sa = Math.sin(angle);
+      for (const extra of [6, 16, 28, 44]) {
+        const r = globeRadiusPx + extra;
+        const px = cx + r * ca;
+        const py = cy + r * sa;
+        const bx = Math.max(minX, Math.min(maxBoxX, px - bw * (0.5 - 0.5 * ca)));
+        const by = Math.max(minY, Math.min(maxBoxY, py - bh * (0.5 - 0.5 * sa)));
+        candidates.push({ x: bx, y: by });
+      }
+    }
+
+    const prev = prevBoxes?.[marker.id] || null;
+    const preferDirX = marker.preferDirX || 0;
+
+    let best = null;
+    let bestScore = Infinity;
+    let fallback = null;
+    let fallbackScore = Infinity;
+
+    for (const c of candidates) {
+      const box = { x: c.x, y: c.y, w: bw, h: bh };
+      let overlapsOther = false;
+      for (const other of placedList) {
+        if (rectsOverlap(box, other, 10)) {
+          overlapsOther = true;
+          break;
+        }
+      }
+      if (overlapsOther) continue;
+
+      const dGlobe = distPointToRect(cx, cy, c.x, c.y, bw, bh);
+      const pcx = c.x + bw / 2;
+      const pcy = c.y + bh / 2;
+      const dMarker = Math.hypot(pcx - marker.x, pcy - marker.y);
+
+      let minArc = Infinity;
+      for (const ap of arcPoints) {
+        minArc = Math.min(minArc, distPointToRect(ap.x, ap.y, c.x, c.y, bw, bh));
+      }
+      const arcPenalty = minArc < 24 ? (24 - minArc) * 18 : 0;
+      const sidePenalty = preferDirX && (pcx - cx) * preferDirX < 0 ? 90 : 0;
+      const prevPenalty = prev ? Math.hypot(c.x - prev.x, c.y - prev.y) * 0.14 : 0;
+
+      if (dGlobe >= globeRadiusPx + 4) {
+        const score = dMarker + arcPenalty + sidePenalty + prevPenalty;
+        if (score < bestScore) {
+          bestScore = score;
+          best = box;
+        }
+      } else {
+        const globeOverlapPenalty = (globeRadiusPx + 4 - dGlobe) * 40;
+        const score = dMarker + arcPenalty + globeOverlapPenalty + sidePenalty;
+        if (score < fallbackScore) {
+          fallbackScore = score;
+          fallback = box;
+        }
+      }
+    }
+
+    const chosen = best || fallback || { x: minX, y: minY, w: bw, h: bh };
+    placed[marker.id] = chosen;
+    placedList.push(chosen);
+  }
+
+  return placed;
+}
+
+>>>>>>> master
 function mountGlobeFallback(container) {
   container.classList.add("canvas-fallback");
   container.innerHTML = `
@@ -85,8 +207,19 @@ function mountGlobeFallback(container) {
         <ellipse cx="180" cy="180" rx="145" ry="52" stroke="#14e2ff" stroke-opacity="0.25"/>
         <ellipse cx="180" cy="180" rx="68" ry="145" stroke="#14e2ff" stroke-opacity="0.25"/>
         <path d="M126 168 Q182 108 238 176" stroke="#14e2ff" stroke-width="2.5" stroke-dasharray="5 4"/>
+<<<<<<< HEAD
         <circle cx="126" cy="168" r="7" fill="#14e2ff"/>
         <circle cx="238" cy="176" r="7" fill="#8b5cf6"/>
+=======
+        <polyline points="126,168 74,78 60,78" stroke="#14e2ff" stroke-width="1.5" stroke-opacity="0.88" fill="none"/>
+        <polyline points="238,176 286,282 300,282" stroke="#a855f7" stroke-width="1.5" stroke-opacity="0.88" fill="none"/>
+        <circle cx="126" cy="168" r="7" fill="#14e2ff"/>
+        <circle cx="238" cy="176" r="7" fill="#a855f7"/>
+        <rect x="4" y="64" width="60" height="24" rx="12" fill="rgba(6, 13, 30, 0.9)" stroke="#14e2ff" stroke-opacity="0.7"/>
+        <text x="34" y="80" text-anchor="middle" fill="#e6fbff" font-size="10" font-weight="700" letter-spacing="1.2">INDIA</text>
+        <rect x="262" y="270" width="94" height="24" rx="12" fill="rgba(6, 13, 30, 0.9)" stroke="#a855f7" stroke-opacity="0.7"/>
+        <text x="309" y="286" text-anchor="middle" fill="#f5ebff" font-size="10" font-weight="700" letter-spacing="1.1">PHILIPPINES</text>
+>>>>>>> master
       </svg>
     </div>
   `;
@@ -251,12 +384,23 @@ export function initGlobeExperience(container) {
     beaconGroup.add(pulseRing);
 
     globeGroup.add(beaconGroup);
+<<<<<<< HEAD
     beacons.push({ pulseRing });
     return pos;
   }
 
   const indiaPos = addBeacon(INDIA_COORDS, 0x14e2ff);
   const phPos = addBeacon(PHILIPPINES_COORDS, 0xa855f7);
+=======
+    beacons.push({ pulseRing, beaconGroup });
+    return { pos, beaconGroup };
+  }
+
+  const indiaBeacon = addBeacon(INDIA_COORDS, 0x14e2ff);
+  const phBeacon = addBeacon(PHILIPPINES_COORDS, 0xa855f7);
+  const indiaPos = indiaBeacon.pos;
+  const phPos = phBeacon.pos;
+>>>>>>> master
 
   // Glowing 3D Arc between India and Philippines
   const midPoint = indiaPos.clone().add(phPos).multiplyScalar(0.5);
@@ -282,6 +426,178 @@ export function initGlobeExperience(container) {
   ];
   pulses.forEach((p) => globeGroup.add(p.mesh));
 
+<<<<<<< HEAD
+=======
+  // Overlay for connected country labels ("INDIA" & "PHILIPPINES")
+  const labelsOverlay = document.createElement("div");
+  labelsOverlay.className = "globe-labels-overlay";
+  labelsOverlay.setAttribute("aria-hidden", "true");
+  labelsOverlay.innerHTML = `
+    <svg class="globe-leaders-svg" aria-hidden="true">
+      <polyline class="globe-leader-line is-india" points="0,0 0,0" />
+      <polyline class="globe-leader-line is-philippines" points="0,0 0,0" />
+      <circle class="globe-leader-anchor is-india" cx="0" cy="0" r="3" />
+      <circle class="globe-leader-anchor is-philippines" cx="0" cy="0" r="3" />
+    </svg>
+    <div class="globe-country-label is-india">
+      <span class="globe-label-dot"></span>
+      <span class="globe-label-text">INDIA</span>
+    </div>
+    <div class="globe-country-label is-philippines">
+      <span class="globe-label-dot"></span>
+      <span class="globe-label-text">PHILIPPINES</span>
+    </div>
+  `;
+  container.appendChild(labelsOverlay);
+
+  const indiaLabelEl = labelsOverlay.querySelector(".globe-country-label.is-india");
+  const phLabelEl = labelsOverlay.querySelector(".globe-country-label.is-philippines");
+  const indiaLineEl = labelsOverlay.querySelector(".globe-leader-line.is-india");
+  const phLineEl = labelsOverlay.querySelector(".globe-leader-line.is-philippines");
+  const indiaAnchorEl = labelsOverlay.querySelector(".globe-leader-anchor.is-india");
+  const phAnchorEl = labelsOverlay.querySelector(".globe-leader-anchor.is-philippines");
+
+  const tmpMarkerWorld = new THREE.Vector3();
+  const tmpProjected = new THREE.Vector3();
+  const tmpArcWorld = new THREE.Vector3();
+  const arcSampleTs = [0.2, 0.35, 0.5, 0.65, 0.8];
+  const smoothedLabelBoxes = { india: null, philippines: null };
+  let labelSizes = {
+    india: { w: indiaLabelEl.offsetWidth || 68, h: indiaLabelEl.offsetHeight || 26 },
+    philippines: { w: phLabelEl.offsetWidth || 104, h: phLabelEl.offsetHeight || 26 }
+  };
+
+  function refreshLabelSizes() {
+    labelSizes = {
+      india: { w: indiaLabelEl.offsetWidth || 68, h: indiaLabelEl.offsetHeight || 26 },
+      philippines: { w: phLabelEl.offsetWidth || 104, h: phLabelEl.offsetHeight || 26 }
+    };
+  }
+
+  function updateCountryLabels() {
+    const cw = container.clientWidth || w;
+    const ch = container.clientHeight || h;
+    if (cw <= 0 || ch <= 0) return;
+
+    camera.updateMatrixWorld();
+    globeGroup.updateMatrixWorld(true);
+
+    const projectLocal = (localVec) => {
+      tmpProjected.copy(localVec).applyMatrix4(globeGroup.matrixWorld).project(camera);
+      return {
+        x: (tmpProjected.x * 0.5 + 0.5) * cw,
+        y: (-tmpProjected.y * 0.5 + 0.5) * ch
+      };
+    };
+
+    const projectMarker = (beaconGroup) => {
+      beaconGroup.getWorldPosition(tmpMarkerWorld);
+      const normalZ = tmpMarkerWorld.clone().normalize().z;
+      tmpProjected.copy(tmpMarkerWorld).project(camera);
+      return {
+        x: (tmpProjected.x * 0.5 + 0.5) * cw,
+        y: (-tmpProjected.y * 0.5 + 0.5) * ch,
+        visibility: THREE.MathUtils.clamp((normalZ + 0.14) / 0.3, 0, 1)
+      };
+    };
+
+    const indiaScreen = projectMarker(indiaBeacon.beaconGroup);
+    const phScreen = projectMarker(phBeacon.beaconGroup);
+
+    const rVis = RADIUS * 1.005;
+    const rSil = rVis / Math.sqrt(1 - Math.pow(rVis / camera.position.z, 2));
+    const globeRadiusPx =
+      (rSil / (Math.tan((camera.fov * Math.PI) / 360) * camera.position.z)) * (ch / 2);
+
+    const stageWidth = container.parentElement?.clientWidth || cw;
+    const extraX = Math.min(44, Math.max(0, (stageWidth - cw) / 2 - 8));
+
+    const arcPoints = arcSampleTs.map((t) => {
+      connectionCurve.getPointAt(t, tmpArcWorld);
+      return projectLocal(tmpArcWorld);
+    });
+
+    const targetBoxes = computeCountryLabelLayout({
+      width: cw,
+      height: ch,
+      extraX,
+      globeRadiusPx,
+      arcPoints,
+      prevBoxes: smoothedLabelBoxes,
+      markers: [
+        {
+          id: "india",
+          x: indiaScreen.x,
+          y: indiaScreen.y,
+          boxW: labelSizes.india.w,
+          boxH: labelSizes.india.h,
+          preferDirX: indiaScreen.x <= phScreen.x ? -1 : 1
+        },
+        {
+          id: "philippines",
+          x: phScreen.x,
+          y: phScreen.y,
+          boxW: labelSizes.philippines.w,
+          boxH: labelSizes.philippines.h,
+          preferDirX: phScreen.x >= indiaScreen.x ? 1 : -1
+        }
+      ]
+    });
+
+    const entries = [
+      {
+        id: "india",
+        screen: indiaScreen,
+        target: targetBoxes.india,
+        labelEl: indiaLabelEl,
+        lineEl: indiaLineEl,
+        anchorEl: indiaAnchorEl
+      },
+      {
+        id: "philippines",
+        screen: phScreen,
+        target: targetBoxes.philippines,
+        labelEl: phLabelEl,
+        lineEl: phLineEl,
+        anchorEl: phAnchorEl
+      }
+    ];
+
+    const lerpFactor = reducedMotion ? 1 : 0.24;
+    for (const item of entries) {
+      const prev = smoothedLabelBoxes[item.id];
+      const box = prev
+        ? {
+            x: prev.x + (item.target.x - prev.x) * lerpFactor,
+            y: prev.y + (item.target.y - prev.y) * lerpFactor,
+            w: item.target.w,
+            h: item.target.h
+          }
+        : item.target;
+      smoothedLabelBoxes[item.id] = box;
+
+      item.labelEl.style.transform = `translate3d(${box.x.toFixed(1)}px, ${box.y.toFixed(1)}px, 0)`;
+      item.labelEl.style.opacity = item.screen.visibility.toFixed(2);
+
+      const attachX = Math.max(box.x, Math.min(item.screen.x, box.x + box.w));
+      const attachY = box.y + box.h / 2;
+      const boxCenterX = box.x + box.w / 2;
+      const elbowDir = item.screen.x < boxCenterX ? -1 : 1;
+      const elbowX =
+        Math.abs(item.screen.x - attachX) > 14 ? attachX + elbowDir * 10 : attachX;
+
+      item.lineEl.setAttribute(
+        "points",
+        `${item.screen.x.toFixed(1)},${item.screen.y.toFixed(1)} ${elbowX.toFixed(1)},${attachY.toFixed(1)} ${attachX.toFixed(1)},${attachY.toFixed(1)}`
+      );
+      item.lineEl.style.opacity = (item.screen.visibility * 0.9).toFixed(2);
+      item.anchorEl.setAttribute("cx", item.screen.x.toFixed(1));
+      item.anchorEl.setAttribute("cy", item.screen.y.toFixed(1));
+      item.anchorEl.style.opacity = item.screen.visibility.toFixed(2);
+    }
+  }
+
+>>>>>>> master
   // Orbital satellite ring around globe
   const orbitalRing = new THREE.Mesh(
     new THREE.TorusGeometry(RADIUS * 1.24, 0.008, 10, 120),
@@ -340,6 +656,11 @@ export function initGlobeExperience(container) {
     camera.aspect = nw / nh;
     camera.updateProjectionMatrix();
     renderer.setSize(nw, nh);
+<<<<<<< HEAD
+=======
+    refreshLabelSizes();
+    updateCountryLabels();
+>>>>>>> master
   };
   window.addEventListener("resize", onResize);
 
@@ -381,6 +702,10 @@ export function initGlobeExperience(container) {
 
     orbitalRing.rotation.z = elapsed * 0.12;
     renderer.render(scene, camera);
+<<<<<<< HEAD
+=======
+    updateCountryLabels();
+>>>>>>> master
   }
 
   function animate() {
@@ -393,10 +718,24 @@ export function initGlobeExperience(container) {
     renderFrame(timer.getElapsed());
   }
 
+<<<<<<< HEAD
   if (reducedMotion) {
     renderFrame(0);
   }
 
+=======
+  let destroyed = false;
+  if (typeof document !== "undefined" && document.fonts?.ready) {
+    document.fonts.ready.then(() => {
+      if (destroyed) return;
+      refreshLabelSizes();
+      updateCountryLabels();
+    });
+  }
+
+  renderFrame(0);
+
+>>>>>>> master
   return {
     focusHub(mode) {
       let coords = { lat: 17.5, lon: 100.0 };
@@ -419,6 +758,10 @@ export function initGlobeExperience(container) {
       });
     },
     destroy() {
+<<<<<<< HEAD
+=======
+      destroyed = true;
+>>>>>>> master
       if (rafId) cancelAnimationFrame(rafId);
       stopObserving();
       dom.removeEventListener("pointerdown", onPointerDown);
@@ -427,6 +770,10 @@ export function initGlobeExperience(container) {
       window.removeEventListener("resize", onResize);
       timer.dispose();
       renderer.dispose();
+<<<<<<< HEAD
+=======
+      labelsOverlay.remove();
+>>>>>>> master
     }
   };
 }

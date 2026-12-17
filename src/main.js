@@ -340,6 +340,20 @@ document.querySelector("#app").innerHTML = `
         <div class="globe-stage">
           <div class="globe-aura" aria-hidden="true"></div>
           <div id="globe-canvas" aria-label="Interactive 3D globe showing animated connection between India and the Philippines"></div>
+<<<<<<< HEAD
+=======
+          <div class="globe-legend" aria-label="Country marker color legend">
+            <span class="globe-legend-item">
+              <span class="globe-legend-dot is-india" aria-hidden="true"></span>
+              <span class="globe-legend-name">India</span>
+            </span>
+            <span class="globe-legend-divider" aria-hidden="true"></span>
+            <span class="globe-legend-item">
+              <span class="globe-legend-dot is-philippines" aria-hidden="true"></span>
+              <span class="globe-legend-name">Philippines</span>
+            </span>
+          </div>
+>>>>>>> master
           <div class="globe-hint">DRAG TO ORBIT · CLICK HUB TO FOCUS</div>
         </div>
       </div>

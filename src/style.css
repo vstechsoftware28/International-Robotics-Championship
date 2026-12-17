@@ -1414,6 +1414,104 @@ h3 {
   height: 100%;
 }
 
+<<<<<<< HEAD
+=======
+.globe-labels-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+  overflow: visible;
+}
+
+.globe-leaders-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.globe-leader-line {
+  fill: none;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: opacity 0.2s ease;
+}
+
+.globe-leader-line.is-india {
+  stroke: rgba(20, 226, 255, 0.82);
+  filter: drop-shadow(0 0 6px rgba(20, 226, 255, 0.55));
+}
+
+.globe-leader-line.is-philippines {
+  stroke: rgba(168, 85, 247, 0.85);
+  filter: drop-shadow(0 0 6px rgba(168, 85, 247, 0.55));
+}
+
+.globe-leader-anchor.is-india {
+  fill: #14e2ff;
+  filter: drop-shadow(0 0 6px rgba(20, 226, 255, 0.9));
+}
+
+.globe-leader-anchor.is-philippines {
+  fill: #a855f7;
+  filter: drop-shadow(0 0 6px rgba(168, 85, 247, 0.9));
+}
+
+.globe-country-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(6, 13, 30, 0.88);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.4px;
+  line-height: 1;
+  white-space: nowrap;
+  will-change: transform, opacity;
+  transition: opacity 0.2s ease;
+}
+
+.globe-country-label.is-india {
+  color: #e6fbff;
+  border: 1px solid rgba(20, 226, 255, 0.65);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45), 0 0 16px rgba(20, 226, 255, 0.22);
+}
+
+.globe-country-label.is-philippines {
+  color: #f5ebff;
+  border: 1px solid rgba(168, 85, 247, 0.65);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45), 0 0 16px rgba(168, 85, 247, 0.24);
+}
+
+.globe-label-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.globe-country-label.is-india .globe-label-dot {
+  background: #14e2ff;
+  box-shadow: 0 0 8px #14e2ff;
+}
+
+.globe-country-label.is-philippines .globe-label-dot {
+  background: #a855f7;
+  box-shadow: 0 0 8px #a855f7;
+}
+
+>>>>>>> master
 .globe-fallback {
   width: 100%;
   height: 100%;
@@ -1425,6 +1523,60 @@ h3 {
   width: min(360px, 85%);
 }
 
+<<<<<<< HEAD
+=======
+.globe-legend {
+  margin-top: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  padding: 7px 15px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 197, 255, 0.2);
+  background: rgba(9, 17, 36, 0.72);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.9px;
+  color: var(--text-secondary);
+}
+
+.globe-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.globe-legend-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.globe-legend-dot.is-india {
+  background: #14e2ff;
+  box-shadow: 0 0 10px rgba(20, 226, 255, 0.85);
+}
+
+.globe-legend-dot.is-philippines {
+  background: #a855f7;
+  box-shadow: 0 0 10px rgba(168, 85, 247, 0.85);
+}
+
+.globe-legend-name {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.globe-legend-divider {
+  width: 1px;
+  height: 12px;
+  background: rgba(148, 197, 255, 0.22);
+}
+
+>>>>>>> master
 .globe-hint {
   margin-top: 10px;
   color: var(--text-muted);
@@ -2314,6 +2466,16 @@ footer {
     height: 340px;
   }
 
+<<<<<<< HEAD
+=======
+  .globe-country-label {
+    font-size: 10px;
+    padding: 4px 9px;
+    gap: 6px;
+    letter-spacing: 1.2px;
+  }
+
+>>>>>>> master
   .activities-gallery {
     grid-template-columns: 1fr;
   }
@@ -2416,6 +2578,27 @@ footer {
     height: 280px;
   }
 
+<<<<<<< HEAD
+=======
+  .globe-country-label {
+    font-size: 9px;
+    padding: 3px 7px;
+    gap: 5px;
+    letter-spacing: 1px;
+  }
+
+  .globe-label-dot {
+    width: 6px;
+    height: 6px;
+  }
+
+  .globe-legend {
+    font-size: 10px;
+    padding: 6px 12px;
+    gap: 10px;
+  }
+
+>>>>>>> master
   .energy-ring.r1 {
     width: 280px;
     height: 280px;
