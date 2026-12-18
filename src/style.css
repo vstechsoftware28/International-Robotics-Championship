@@ -1414,8 +1414,6 @@ h3 {
   height: 100%;
 }
 
-<<<<<<< HEAD
-=======
 .globe-labels-overlay {
   position: absolute;
   inset: 0;
@@ -1511,7 +1509,6 @@ h3 {
   box-shadow: 0 0 8px #a855f7;
 }
 
->>>>>>> master
 .globe-fallback {
   width: 100%;
   height: 100%;
@@ -1523,8 +1520,6 @@ h3 {
   width: min(360px, 85%);
 }
 
-<<<<<<< HEAD
-=======
 .globe-legend {
   margin-top: 8px;
   display: inline-flex;
@@ -1576,7 +1571,6 @@ h3 {
   background: rgba(148, 197, 255, 0.22);
 }
 
->>>>>>> master
 .globe-hint {
   margin-top: 10px;
   color: var(--text-muted);
@@ -2466,8 +2460,6 @@ footer {
     height: 340px;
   }
 
-<<<<<<< HEAD
-=======
   .globe-country-label {
     font-size: 10px;
     padding: 4px 9px;
@@ -2475,7 +2467,6 @@ footer {
     letter-spacing: 1.2px;
   }
 
->>>>>>> master
   .activities-gallery {
     grid-template-columns: 1fr;
   }
@@ -2578,8 +2569,6 @@ footer {
     height: 280px;
   }
 
-<<<<<<< HEAD
-=======
   .globe-country-label {
     font-size: 9px;
     padding: 3px 7px;
@@ -2598,7 +2587,6 @@ footer {
     gap: 10px;
   }
 
->>>>>>> master
   .energy-ring.r1 {
     width: 280px;
     height: 280px;

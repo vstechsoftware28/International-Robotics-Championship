@@ -69,8 +69,6 @@ function getTargetRotationForCoords(lat, lon) {
   return { rotX, rotY };
 }
 
-<<<<<<< HEAD
-=======
 function distPointToRect(px, py, rx, ry, rw, rh) {
   const dx = Math.max(rx - px, 0, px - (rx + rw));
   const dy = Math.max(ry - py, 0, py - (ry + rh));
@@ -190,7 +188,6 @@ export function computeCountryLabelLayout({
   return placed;
 }
 
->>>>>>> master
 function mountGlobeFallback(container) {
   container.classList.add("canvas-fallback");
   container.innerHTML = `
@@ -207,10 +204,6 @@ function mountGlobeFallback(container) {
         <ellipse cx="180" cy="180" rx="145" ry="52" stroke="#14e2ff" stroke-opacity="0.25"/>
         <ellipse cx="180" cy="180" rx="68" ry="145" stroke="#14e2ff" stroke-opacity="0.25"/>
         <path d="M126 168 Q182 108 238 176" stroke="#14e2ff" stroke-width="2.5" stroke-dasharray="5 4"/>
-<<<<<<< HEAD
-        <circle cx="126" cy="168" r="7" fill="#14e2ff"/>
-        <circle cx="238" cy="176" r="7" fill="#8b5cf6"/>
-=======
         <polyline points="126,168 74,78 60,78" stroke="#14e2ff" stroke-width="1.5" stroke-opacity="0.88" fill="none"/>
         <polyline points="238,176 286,282 300,282" stroke="#a855f7" stroke-width="1.5" stroke-opacity="0.88" fill="none"/>
         <circle cx="126" cy="168" r="7" fill="#14e2ff"/>
@@ -219,7 +212,6 @@ function mountGlobeFallback(container) {
         <text x="34" y="80" text-anchor="middle" fill="#e6fbff" font-size="10" font-weight="700" letter-spacing="1.2">INDIA</text>
         <rect x="262" y="270" width="94" height="24" rx="12" fill="rgba(6, 13, 30, 0.9)" stroke="#a855f7" stroke-opacity="0.7"/>
         <text x="309" y="286" text-anchor="middle" fill="#f5ebff" font-size="10" font-weight="700" letter-spacing="1.1">PHILIPPINES</text>
->>>>>>> master
       </svg>
     </div>
   `;
@@ -314,6 +306,8 @@ export function initGlobeExperience(container) {
   const landPoints = [];
   const landColors = [];
   const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+  const corridorColor = new THREE.Color(0x38bdf8);
+  const defaultLandColor = new THREE.Color(0x2563eb);
 
   for (let i = 0; i < totalSamples; i++) {
     const y = 1 - (i / (totalSamples - 1)) * 2;
@@ -327,7 +321,7 @@ export function initGlobeExperience(container) {
 
       // Highlight South & Southeast Asia corridor slightly brighter cyan
       const isCorridorRegion = lon > 65 && lon < 130 && lat > 0 && lat < 36;
-      const color = isCorridorRegion ? new THREE.Color(0x38bdf8) : new THREE.Color(0x2563eb);
+      const color = isCorridorRegion ? corridorColor : defaultLandColor;
       landColors.push(color.r, color.g, color.b);
     }
   }
@@ -384,14 +378,6 @@ export function initGlobeExperience(container) {
     beaconGroup.add(pulseRing);
 
     globeGroup.add(beaconGroup);
-<<<<<<< HEAD
-    beacons.push({ pulseRing });
-    return pos;
-  }
-
-  const indiaPos = addBeacon(INDIA_COORDS, 0x14e2ff);
-  const phPos = addBeacon(PHILIPPINES_COORDS, 0xa855f7);
-=======
     beacons.push({ pulseRing, beaconGroup });
     return { pos, beaconGroup };
   }
@@ -400,7 +386,6 @@ export function initGlobeExperience(container) {
   const phBeacon = addBeacon(PHILIPPINES_COORDS, 0xa855f7);
   const indiaPos = indiaBeacon.pos;
   const phPos = phBeacon.pos;
->>>>>>> master
 
   // Glowing 3D Arc between India and Philippines
   const midPoint = indiaPos.clone().add(phPos).multiplyScalar(0.5);
@@ -426,8 +411,6 @@ export function initGlobeExperience(container) {
   ];
   pulses.forEach((p) => globeGroup.add(p.mesh));
 
-<<<<<<< HEAD
-=======
   // Overlay for connected country labels ("INDIA" & "PHILIPPINES")
   const labelsOverlay = document.createElement("div");
   labelsOverlay.className = "globe-labels-overlay";
@@ -458,6 +441,7 @@ export function initGlobeExperience(container) {
   const phAnchorEl = labelsOverlay.querySelector(".globe-leader-anchor.is-philippines");
 
   const tmpMarkerWorld = new THREE.Vector3();
+  const tmpMarkerNormal = new THREE.Vector3();
   const tmpProjected = new THREE.Vector3();
   const tmpArcWorld = new THREE.Vector3();
   const arcSampleTs = [0.2, 0.35, 0.5, 0.65, 0.8];
@@ -492,7 +476,7 @@ export function initGlobeExperience(container) {
 
     const projectMarker = (beaconGroup) => {
       beaconGroup.getWorldPosition(tmpMarkerWorld);
-      const normalZ = tmpMarkerWorld.clone().normalize().z;
+      const normalZ = tmpMarkerNormal.copy(tmpMarkerWorld).normalize().z;
       tmpProjected.copy(tmpMarkerWorld).project(camera);
       return {
         x: (tmpProjected.x * 0.5 + 0.5) * cw,
@@ -597,7 +581,6 @@ export function initGlobeExperience(container) {
     }
   }
 
->>>>>>> master
   // Orbital satellite ring around globe
   const orbitalRing = new THREE.Mesh(
     new THREE.TorusGeometry(RADIUS * 1.24, 0.008, 10, 120),
@@ -656,11 +639,8 @@ export function initGlobeExperience(container) {
     camera.aspect = nw / nh;
     camera.updateProjectionMatrix();
     renderer.setSize(nw, nh);
-<<<<<<< HEAD
-=======
     refreshLabelSizes();
     updateCountryLabels();
->>>>>>> master
   };
   window.addEventListener("resize", onResize);
 
@@ -702,10 +682,7 @@ export function initGlobeExperience(container) {
 
     orbitalRing.rotation.z = elapsed * 0.12;
     renderer.render(scene, camera);
-<<<<<<< HEAD
-=======
     updateCountryLabels();
->>>>>>> master
   }
 
   function animate() {
@@ -718,12 +695,6 @@ export function initGlobeExperience(container) {
     renderFrame(timer.getElapsed());
   }
 
-<<<<<<< HEAD
-  if (reducedMotion) {
-    renderFrame(0);
-  }
-
-=======
   let destroyed = false;
   if (typeof document !== "undefined" && document.fonts?.ready) {
     document.fonts.ready.then(() => {
@@ -735,7 +706,6 @@ export function initGlobeExperience(container) {
 
   renderFrame(0);
 
->>>>>>> master
   return {
     focusHub(mode) {
       let coords = { lat: 17.5, lon: 100.0 };
@@ -758,10 +728,7 @@ export function initGlobeExperience(container) {
       });
     },
     destroy() {
-<<<<<<< HEAD
-=======
       destroyed = true;
->>>>>>> master
       if (rafId) cancelAnimationFrame(rafId);
       stopObserving();
       dom.removeEventListener("pointerdown", onPointerDown);
@@ -770,10 +737,7 @@ export function initGlobeExperience(container) {
       window.removeEventListener("resize", onResize);
       timer.dispose();
       renderer.dispose();
-<<<<<<< HEAD
-=======
       labelsOverlay.remove();
->>>>>>> master
     }
   };
 }

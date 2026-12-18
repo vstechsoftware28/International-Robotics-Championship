@@ -340,8 +340,6 @@ document.querySelector("#app").innerHTML = `
         <div class="globe-stage">
           <div class="globe-aura" aria-hidden="true"></div>
           <div id="globe-canvas" aria-label="Interactive 3D globe showing animated connection between India and the Philippines"></div>
-<<<<<<< HEAD
-=======
           <div class="globe-legend" aria-label="Country marker color legend">
             <span class="globe-legend-item">
               <span class="globe-legend-dot is-india" aria-hidden="true"></span>
@@ -353,7 +351,6 @@ document.querySelector("#app").innerHTML = `
               <span class="globe-legend-name">Philippines</span>
             </span>
           </div>
->>>>>>> master
           <div class="globe-hint">DRAG TO ORBIT · CLICK HUB TO FOCUS</div>
         </div>
       </div>
@@ -582,35 +579,44 @@ window.addEventListener(
   { passive: true }
 );
 
-// Initialize 3D scenes after the homepage shell is interactive.
+// Initialize 3D scenes: hero immediately, below-the-fold scenes when idle.
 let heroController = null;
 let journeyController = null;
 
-Promise.all([
-  import("./scenes/heroRobot.js"),
-  import("./scenes/competitionsArena.js"),
-  import("./scenes/competitionJourneys.js"),
-  import("./scenes/globeExperience.js")
-]).then(([heroModule, arenasModule, journeysModule, globeModule]) => {
+import("./scenes/heroRobot.js").then((heroModule) => {
   heroController = heroModule.initHeroRobotScene(
     document.querySelector("#hero-canvas")
   );
-  arenasModule.initCompetitionArenas(document.querySelector("#competitions"));
-  const { initCompetitionJourneys } = journeysModule;
-  const initializeCompetitionJourneys = () =>
-    initCompetitionJourneys(document.querySelector("#competitions"));
-  journeyController = initializeCompetitionJourneys();
-  const globeController = globeModule.initGlobeExperience(
-    document.querySelector("#globe-canvas")
-  );
+});
 
-  document.querySelectorAll("[data-globe-focus]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll("[data-globe-focus]").forEach((b) => {
-        b.classList.remove("is-active");
+const scheduleBelowFoldScenes =
+  typeof window.requestIdleCallback === "function"
+    ? (cb) => window.requestIdleCallback(cb, { timeout: 250 })
+    : (cb) => window.setTimeout(cb, 80);
+
+scheduleBelowFoldScenes(() => {
+  Promise.all([
+    import("./scenes/competitionsArena.js"),
+    import("./scenes/competitionJourneys.js"),
+    import("./scenes/globeExperience.js")
+  ]).then(([arenasModule, journeysModule, globeModule]) => {
+    arenasModule.initCompetitionArenas(document.querySelector("#competitions"));
+    const { initCompetitionJourneys } = journeysModule;
+    const initializeCompetitionJourneys = () =>
+      initCompetitionJourneys(document.querySelector("#competitions"));
+    journeyController = initializeCompetitionJourneys();
+    const globeController = globeModule.initGlobeExperience(
+      document.querySelector("#globe-canvas")
+    );
+
+    document.querySelectorAll("[data-globe-focus]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("[data-globe-focus]").forEach((b) => {
+          b.classList.remove("is-active");
+        });
+        btn.classList.add("is-active");
+        globeController.focusHub(btn.dataset.globeFocus);
       });
-      btn.classList.add("is-active");
-      globeController.focusHub(btn.dataset.globeFocus);
     });
   });
 });

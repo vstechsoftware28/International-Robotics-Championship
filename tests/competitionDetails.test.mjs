@@ -82,8 +82,6 @@ test("Details pages display updated Maze Solver, Obstacle Avoidance, and Robot S
   assert.doesNotMatch(mazeHtml, /Top 30 teams will receive Medals and Certificates/);
   assert.doesNotMatch(mazeHtml, /Competition Rules and Technical Specifications/);
   assert.doesNotMatch(mazeHtml, /comp-specs-grid/);
-<<<<<<< HEAD
-=======
   assert.match(mazeHtml, /<a[^>]*class="button-primary comp-rulebook-btn"[^>]*href="\/rules\/Maze-Solver-Rulebook\.pdf"[^>]*download="Maze-Solver-Rulebook\.pdf"/);
   assert.match(mazeHtml, /Download Rule Book \(PDF\)/);
   assert.doesNotMatch(mazeHtml, /Rule Book Coming Soon/);
@@ -99,15 +97,11 @@ test("Details pages display updated Maze Solver, Obstacle Avoidance, and Robot S
       filename: "Clash-Arena-Rulebook.pdf"
     }
   };
->>>>>>> master
 
   // 2. Obstacle Avoidance & Robot Soccer display updated schedule, awards, 5-day Philippines itinerary & no Rules section
   for (const id of ["obstacle", "soccer"]) {
     const html = renderCompetitionDetailsMarkup(getCompetitionById(id));
-<<<<<<< HEAD
-=======
     const expectedPdf = expectedRulebooks[id];
->>>>>>> master
 
     assert.match(html, /Eligible Grades/);
     assert.match(html, /17 January 2027/);
@@ -127,11 +121,6 @@ test("Details pages display updated Maze Solver, Obstacle Avoidance, and Robot S
     assert.doesNotMatch(html, /Competition Rules and Technical Specifications/);
     assert.doesNotMatch(html, /comp-specs-grid/);
 
-<<<<<<< HEAD
-    assert.match(html, /Download Rule Book/);
-    assert.match(html, /Rule Book Coming Soon/);
-    assert.match(html, /disabled/);
-=======
     assert.match(
       html,
       new RegExp(
@@ -141,7 +130,6 @@ test("Details pages display updated Maze Solver, Obstacle Avoidance, and Robot S
     assert.match(html, /Download Rule Book \(PDF\)/);
     assert.doesNotMatch(html, /Rule Book Coming Soon/);
     assert.ok(fs.existsSync(path.join(ROOT, "public", expectedPdf.pdfUrl.replace(/^\//, ""))));
->>>>>>> master
     assert.match(html, /Back to Championships/);
     assert.match(html, new RegExp(`data-register-competition="${id}"`));
     assert.match(html, /Register for This Competition/);
